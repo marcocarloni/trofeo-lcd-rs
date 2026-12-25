@@ -393,23 +393,24 @@ fn progress_h(sc: &Scene, cap: f32, thick: f32) -> f32 {
 }
 
 /// The artist and, after a dot, the album on one line; a line too long for `w` first shrinks, then
-/// the album is cut before the artist. Returns the size of the text.
+/// the album, a little smaller, is cut before the artist. Returns the size of the text.
 #[allow(clippy::too_many_arguments)]
 fn artist_album(p: &mut Painter, sc: &Scene, x: f32, y: f32, w: f32, cap: f32, tint: Rgb, center: bool) -> f32 {
     let (artist, album) = (sc.artist.as_str(), sc.album.trim());
     let gap = 1.7; // from one name to the other, in text sizes
-    let wide = |p: &mut Painter, cap: f32| p.width(artist, cap, W::Regular) + p.width(album, cap, W::Regular) + cap * gap;
+    let small = 0.84; // the album, beside the artist
+    let wide = |p: &mut Painter, cap: f32| p.width(artist, cap, W::Regular) + p.width(album, cap * small, W::Regular) + cap * gap;
     let cap = (cap * (w / wide(p, cap)).min(1.0)).max(cap * 0.7);
     let base = y + cap;
-    let need = p.width(album, cap, W::Regular).min(w * 0.4);
+    let need = p.width(album, cap * small, W::Regular).min(w * 0.4);
     let a = fit_clip(p, artist, cap, w - need - cap * gap, W::Regular);
     let aw = p.width(&a, cap, W::Regular);
-    let b = fit_clip(p, album, cap, w - aw - cap * gap, W::Regular);
-    let bw = p.width(&b, cap, W::Regular);
+    let b = fit_clip(p, album, cap * small, w - aw - cap * gap, W::Regular);
+    let bw = p.width(&b, cap * small, W::Regular);
     let x = if center { x + (w - aw - bw - cap * gap) / 2.0 } else { x };
     txt(p, x, base, &a, cap, W::Regular, tint, 255);
     p.layer.dot(x + aw + cap * gap / 2.0, base - cap * 0.42, (cap * 0.11).max(1.5), sc.ink, sc.dim(170));
-    txt(p, x + aw + cap * gap, base, &b, cap, W::Regular, sc.ink, sc.dim(190));
+    txt(p, x + aw + cap * gap, base, &b, cap * small, W::Regular, sc.ink, sc.dim(190));
     cap
 }
 
