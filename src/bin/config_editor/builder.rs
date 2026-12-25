@@ -461,6 +461,7 @@ impl Builder {
                     Kind::Weather => tr(l, "Weather icon", "Icona meteo"),
                     Kind::Forecast => tr(l, "Forecast", "Previsioni"),
                     Kind::Cozy => tr(l, "Cozy object", "Oggetto cozy"),
+                    Kind::Cover => tr(l, "Album cover", "Copertina"),
                 };
                 if ui.button(label).clicked() {
                     let mut e = Element::new(k);
@@ -633,6 +634,7 @@ impl Builder {
                     Kind::Weather => "weather icon".to_string(),
                     Kind::Forecast => format!("forecast  {} days", e.days),
                     Kind::Cozy => format!("cozy  {}", e.object.name()),
+                    Kind::Cover => "album cover".to_string(),
                 };
                 let lock = if self.locked.get(i).copied().unwrap_or(false) { "\u{1F512} " } else { "" };
                 if ui.selectable_label(self.sel == Some(i), format!("{lock}{summary}")).clicked() {
@@ -887,17 +889,22 @@ impl Builder {
                             ui.end_row();
                         }
                     }
+                    if e.kind == Kind::Bar {
+                        ui.label(tr(l, "Fill from the right", "Riempi da destra"));
+                        ui.checkbox(&mut e.reverse, "");
+                        ui.end_row();
+                    }
                     if e.kind == Kind::Ring {
                         ui.label(tr(l, "Thickness", "Spessore"));
                         ui.add(egui::Slider::new(&mut e.thick, 4.0..=60.0).suffix("%"));
                         ui.end_row();
                     }
-                    if matches!(e.kind, Kind::Rect | Kind::Image) {
+                    if matches!(e.kind, Kind::Rect | Kind::Image | Kind::Cover) {
                         ui.label(tr(l, "Opacity", "Opacità"));
                         ui.add(egui::Slider::new(&mut e.opacity, 0..=100).suffix("%"));
                         ui.end_row();
                     }
-                    if e.kind == Kind::Rect {
+                    if matches!(e.kind, Kind::Rect | Kind::Cover) {
                         ui.label(tr(l, "Rounded corners", "Angoli arrotondati"));
                         ui.add(egui::Slider::new(&mut e.radius, 0.0..=50.0).suffix("%"));
                         ui.end_row();
@@ -1056,7 +1063,7 @@ impl Builder {
                         });
                         ui.end_row();
                     }
-                    if e.kind != Kind::Image {
+                    if !matches!(e.kind, Kind::Image | Kind::Cover) {
                         ui.label(tr(l, "Color", "Colore"));
                         ui.horizontal(|ui| {
                             let mut custom = e.color.is_some();

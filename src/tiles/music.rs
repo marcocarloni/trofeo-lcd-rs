@@ -94,11 +94,17 @@ pub struct Settings {
     pub album: bool,
     /// 0-100: strength of the glow around the cover and the big text.
     pub glow: u32,
+    /// Size of the clock, in % of the one of the design.
+    pub clock_size: u32,
+    /// Size of the times under the progress bar, in % of the one of the design.
+    pub times_size: u32,
+    /// All the text in the text color, at full strength (no accents, no dimmed lines).
+    pub plain: bool,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { layout: Layout::Classic, colors: None, font: None, text: None, clock: true, album: true, glow: 50 }
+        Settings { layout: Layout::Classic, colors: None, font: None, text: None, clock: true, album: true, glow: 50, clock_size: 100, times_size: 100, plain: false }
     }
 }
 
@@ -136,6 +142,17 @@ pub fn parse(file: &ConfigFile) -> anyhow::Result<Settings> {
             anyhow::bail!("music_glow: must be between 0 and 100 (got {v})");
         }
         s.glow = v;
+    }
+    for (key, to) in [("music_clock_size", &mut s.clock_size), ("music_times_size", &mut s.times_size)] {
+        if let Some(v) = file.get_u32(key).map_err(|e| anyhow::anyhow!(e))? {
+            if !(50..=300).contains(&v) {
+                anyhow::bail!("{key}: must be between 50 and 300 (got {v})");
+            }
+            *to = v;
+        }
+    }
+    if let Some(v) = file.get_bool("music_text_plain").map_err(|e| anyhow::anyhow!(e))? {
+        s.plain = v;
     }
     Ok(s)
 }
@@ -191,9 +208,24 @@ struct Scene<'a> {
     spin: f32,
     clock: String,
     footer: Vec<(String, String)>,
+    /// Left edge and bottom of a clock made bigger than the design: the title keeps clear of it.
+    big_clock: std::cell::Cell<Option<(f32, f32)>>,
 }
 
 impl Scene<'_> {
+    /// The strength of a line the design dims.
+    fn dim(&self, a: u8) -> u8 {
+        if self.s.plain { 255 } else { a }
+    }
+    /// The color of a line the design tints.
+    fn tint(&self, c: Rgb) -> Rgb {
+        if self.s.plain { self.ink } else { c }
+    }
+    /// The height of the times under the progress bar.
+    fn times_cap(&self, cap: f32) -> f32 {
+        cap * self.s.times_size as f32 / 100.0
+    }
+
     fn c(&self, i: usize) -> Rgb {
         self.col[i % self.col.len().max(1)]
     }
@@ -270,9 +302,9 @@ fn footer(p: &mut Painter, sc: &Scene, r: R) -> R {
             break;
         }
         if !label.is_empty() {
-            txt(p, cx, base, label, cap, W::Regular, sc.ink, 120);
+            txt(p, cx, base, label, cap, W::Regular, sc.ink, sc.dim(120));
         }
-        txt(p, cx + lw, base, value, cap, W::Medium, sc.ink, 200);
+        txt(p, cx + lw, base, value, cap, W::Medium, sc.ink, sc.dim(200));
         cx += lw + vw + cap * 2.2;
     }
     (x, y, w, h - cap * 2.4)
@@ -283,7 +315,13 @@ fn clock(p: &mut Painter, sc: &Scene, right: f32, base: f32, cap: f32) -> f32 {
     if !sc.s.clock {
         return 0.0;
     }
-    txt_r(p, right, base, &sc.clock, cap, W::Medium, sc.ink, 170)
+    // a bigger clock grows down and to the left
+    let big = cap * sc.s.clock_size as f32 / 100.0;
+    let base = base + big - cap;
+    if big > cap {
+        sc.big_clock.set(Some((right - p.width(&sc.clock, big, W::Medium), base)));
+    }
+    txt_r(p, right, base, &sc.clock, big, W::Medium, sc.ink, sc.dim(170))
 }
 
 /// "NOW PLAYING" with an accent tick in front. Returns the x where it stopped.
@@ -291,7 +329,7 @@ fn label(p: &mut Painter, sc: &Scene, x: f32, base: f32, cap: f32) -> f32 {
     let c = sc.c(0);
     p.layer.fill_rrect_solid((x.round(), (base - cap).round(), 4.0, cap.round()), 1.0, c, 255);
     let t = crate::i18n::t().now_playing.to_uppercase();
-    x + 4.0 + cap * 0.7 + txt(p, x + 4.0 + cap * 0.7, base, &t, cap, W::Medium, c, 255)
+    x + 4.0 + cap * 0.7 + txt(p, x + 4.0 + cap * 0.7, base, &t, cap, W::Medium, sc.tint(c), 255)
 }
 
 /// The progress bar with the times under it. Returns the height it took (0 when it is off).
@@ -300,24 +338,35 @@ fn progress(p: &mut Painter, sc: &Scene, x: f32, y: f32, w: f32, cap: f32, thick
     if w < 40.0 {
         return 0.0;
     }
+    let cap = sc.times_cap(cap);
     let (a, b) = (sc.c(0), sc.c(1));
     bar(p, (x, y, w, thick), f, a, b, (sc.ink, 36));
     p.layer.dot(x + (w * f).max(thick / 2.0), y + thick / 2.0, thick * 1.15, (255, 255, 255), 255);
     let base = y + thick + cap * 1.7;
-    txt(p, x, base, &sc.pos, cap, W::Regular, sc.ink, 170);
-    txt_r(p, x + w, base, &sc.dur, cap, W::Regular, sc.ink, 170);
+    txt(p, x, base, &sc.pos, cap, W::Regular, sc.ink, sc.dim(170));
+    txt_r(p, x + w, base, &sc.dur, cap, W::Regular, sc.ink, sc.dim(170));
     thick + cap * 2.4
 }
 
 /// Height `progress` takes (so a design can leave room for it).
 fn progress_h(sc: &Scene, cap: f32, thick: f32) -> f32 {
-    if sc.frac.is_some() { thick + cap * 2.4 } else { 0.0 }
+    if sc.frac.is_some() { thick + sc.times_cap(cap) * 2.4 } else { 0.0 }
 }
 
 /// Title, artist and album from `y` down; returns the y under them.
 #[allow(clippy::too_many_arguments)]
 fn title_block(p: &mut Painter, sc: &Scene, x: f32, y: f32, w: f32, title_cap: f32, center: bool, glow: bool) -> f32 {
     let mut y = y;
+    // beside a bigger clock the lines are shorter
+    let full = (x, w);
+    let room = |top: f32| match sc.big_clock.get() {
+        Some((left, bottom)) if top < bottom && left > full.0 && left < full.0 + full.1 => {
+            let cut = full.0 + full.1 - left + title_cap * 0.3;
+            if center { (full.0 + cut, (full.1 - 2.0 * cut).max(8.0)) } else { (full.0, (full.1 - cut).max(8.0)) }
+        }
+        _ => full,
+    };
+    let (x, w) = room(y);
     let tc = p.fit(&sc.title, title_cap, w, W::Medium).max(title_cap * 0.42).min(title_cap);
     y += tc;
     let t = fit_clip(p, &sc.title, tc, w, W::Medium);
@@ -332,14 +381,16 @@ fn title_block(p: &mut Painter, sc: &Scene, x: f32, y: f32, w: f32, title_cap: f
     }
     if !sc.artist.is_empty() {
         y += tc * 0.42;
+        let (x, w) = room(y);
         let ac = (title_cap * 0.5).min(tc * 0.62).max(10.0);
         y += ac;
-        line(p, x, y, &sc.artist, ac, ac * 0.55, w, W::Regular, lerp_rgb(sc.c(0), (255, 255, 255), 0.45), 255, center);
+        line(p, x, y, &sc.artist, ac, ac * 0.55, w, W::Regular, sc.tint(lerp_rgb(sc.c(0), (255, 255, 255), 0.45)), 255, center);
         if sc.s.album && !sc.album.trim().is_empty() {
             y += ac * 0.55;
+            let (x, w) = room(y);
             let bc = (ac * 0.68).max(9.0);
             y += bc;
-            line(p, x, y, &sc.album, bc, bc * 0.6, w, W::Regular, sc.ink, 140, center);
+            line(p, x, y, &sc.album, bc, bc * 0.6, w, W::Regular, sc.ink, sc.dim(140), center);
             return y;
         }
         return y;
@@ -524,7 +575,7 @@ fn draw_minimal(p: &mut Painter, sc: &Scene, r: R) {
     let top = y + (h - block_h) / 2.0 - h * 0.04;
     title_block(p, sc, x + (w - tw) / 2.0, top, tw, tcap, true, true);
     let pw = (w * 0.5).min(520.0);
-    progress(p, sc, x + (w - pw) / 2.0, y + h - pad - small * 3.4, pw, small, 3.0);
+    progress(p, sc, x + (w - pw) / 2.0, y + h - pad - (small * 3.4).max(progress_h(sc, small, 3.0)), pw, small, 3.0);
 }
 
 // -------------------------------------------------------------------- radial
@@ -688,7 +739,7 @@ fn draw_wave(p: &mut Painter, sc: &Scene, r: R) {
     label(p, sc, tx, y + pad + small, small);
     let y1 = title_block(p, sc, tx, y + pad + small * 1.9, tw, (side * 0.4).clamp(16.0, 80.0), false, true);
     let pcap = small * 0.95;
-    if sc.frac.is_some() && y1 + pcap * 3.0 < y + pad + side + pad {
+    if sc.frac.is_some() && y1 + sc.times_cap(pcap) * 3.0 < y + pad + side + pad {
         progress(p, sc, tx, (y + pad + side - progress_h(sc, pcap, 4.0)).max(y1 + pad * 0.4), tw, pcap, 4.0);
     }
 }
@@ -717,8 +768,9 @@ fn draw_cassette(p: &mut Painter, sc: &Scene, r: R) {
     let paper = (0xEC, 0xE4, 0xCF);
     p.layer.fill_rrect_solid(lab, bh * 0.03, paper, 255);
     p.layer.fill_rrect_solid((lab.0, lab.1 + lab.3 * 0.8, lab.2, lab.3 * 0.12), 0.0, sc.c(0), 255);
-    let th = lab.3 * 0.8;
-    let thumb = (lab.0 + lab.3 * 0.1, lab.1 + lab.3 * 0.1, th, th);
+    // the cover stays above the colored band
+    let th = lab.3 * 0.64;
+    let thumb = (lab.0 + lab.3 * 0.1, lab.1 + lab.3 * 0.08, th, th);
     blit_cover(p.layer, sc.cover, thumb, 3.0);
     let ink = (0x2A, 0x24, 0x20);
     let tx = thumb.0 + th + lab.3 * 0.16;
@@ -998,6 +1050,7 @@ impl MusicScreen {
             spin: *spin,
             clock: crate::fmt_clock(&chrono::Local::now(), false),
             footer: music_screen::footer_segments(items, stats, o),
+            big_clock: std::cell::Cell::new(None),
         };
         if layer.w != aw as usize || layer.h != ah as usize {
             *layer = Layer::new(aw, ah);
@@ -1050,6 +1103,7 @@ mod tests {
             album: "Some Album".into(),
             cover,
             timeline: Some(Timeline { position_ms: 83_000, duration_ms: 215_000, playing: true, sampled_at: std::time::Instant::now() }),
+            app: String::new(),
         }
     }
 
@@ -1118,6 +1172,42 @@ mod tests {
         }
     }
 
+
+    #[test]
+    fn the_clock_the_times_and_the_text_color_can_be_changed() {
+        let s = parse(&ConfigFile::parse("music_clock_size = 250\nmusic_times_size = 200\nmusic_text_plain = true\n").unwrap()).unwrap();
+        assert_eq!((s.clock_size, s.times_size, s.plain), (250, 200, true));
+        for bad in ["music_clock_size = 49\n", "music_clock_size = 301\n", "music_times_size = 0\n", "music_text_plain = blue\n"] {
+            assert!(parse(&ConfigFile::parse(bad).unwrap()).is_err(), "{bad}");
+        }
+        let st = Stats::default();
+        let b = bars();
+        let shot = |layout: Layout, (w, h): (u32, u32), change: &dyn Fn(&mut Settings)| {
+            let mut o = opts(layout);
+            change(&mut o.music);
+            let mut fb = Framebuffer::new(trofeo_lcd::Resolution { width: w, height: h });
+            MusicScreen::new().draw(&mut fb, (0, 0, w, h), &track(true), &b, &b, &st, &o, Some(3.0));
+            fb.as_bytes().to_vec()
+        };
+        // every design takes them, on every shape
+        for layout in Layout::ALL.into_iter().filter(|l| *l != Layout::Classic) {
+            for size in [(1920u32, 462u32), (462, 1920), (800, 480), (320, 200)] {
+                let base = shot(layout, size, &|_| {});
+                assert!(base != shot(layout, size, &|s| s.clock_size = 300), "{layout:?} {size:?}: clock");
+                shot(layout, size, &|s| (s.clock_size, s.times_size, s.plain) = (300, 300, true));
+                shot(layout, size, &|s| (s.clock_size, s.times_size) = (50, 50));
+            }
+        }
+        // the long title of the sample stops before the bigger clock: between the two there is a
+        // column where the clock does not change what is behind it
+        let on = shot(Layout::Cassette, (1920, 462), &|s| (s.clock_size, s.glow) = (250, 0));
+        let off = shot(Layout::Cassette, (1920, 462), &|s| (s.clock, s.glow) = (false, 0));
+        let text = |px: &[u8], x: usize| (24..75usize).any(|y| px[(y * 1920 + x) * 3..][..3].iter().all(|v| *v > 200));
+        let empty = (1500..1896).rev().skip_while(|&x| !text(&on, x)).collect::<Vec<_>>();
+        let gap = empty.windows(12).any(|w| w.iter().all(|&x| !text(&on, x)));
+        assert!(gap, "the title runs into the clock");
+        assert!((1500..1896).any(|x| text(&off, x)), "without the clock the title is long enough to reach it");
+    }
     #[test]
     fn the_spectrum_is_resampled_both_ways() {
         let v = [0.0, 1.0];

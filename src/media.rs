@@ -54,6 +54,38 @@ pub struct TrackInfo {
     pub album: String,
     pub cover: Option<Arc<CoverArt>>,
     pub timeline: Option<Timeline>,
+    /// The program that plays it, as the system names it (`Spotify.exe`, `spotify`...).
+    pub app: String,
+}
+
+/// `music_apps = spotify, vlc`: the programs whose tracks open the music screen, in small letters
+/// (empty or `all` = any).
+pub fn parse_music_apps(text: &str) -> Vec<String> {
+    let apps: Vec<String> = text.split(',').map(|a| a.trim().to_lowercase()).filter(|a| !a.is_empty()).collect();
+    if apps.iter().any(|a| a == "all") { Vec::new() } else { apps }
+}
+
+/// Is `app` one of `apps` (part of the name is enough)? Any program is, with an empty list.
+pub fn is_music_app(app: &str, apps: &[String]) -> bool {
+    let app = app.to_lowercase();
+    apps.is_empty() || apps.iter().any(|a| app.contains(a.as_str()))
+}
+
+static MUSIC_APPS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// The programs of `music_apps`: while one of them plays, its track is the one followed, even if
+/// the system puts another player (a video in the browser) first.
+pub fn follow_music_apps(apps: &[String]) {
+    if let Ok(mut g) = MUSIC_APPS.lock() {
+        if g.as_slice() != apps {
+            *g = apps.to_vec();
+        }
+    }
+}
+
+#[allow(dead_code)]
+fn followed_apps() -> Vec<String> {
+    MUSIC_APPS.lock().map(|g| g.clone()).unwrap_or_default()
 }
 
 /// Latest track info (replaced as a whole every poll; the cover `Arc` stays the
@@ -102,27 +134,29 @@ struct PlayerMeta {
     position_ms: Option<u64>,
     length_ms: Option<u64>,
     playing: bool,
+    app: String,
 }
 
 /// The `--format` string matching [`parse_playerctl`] (`\x1f` separates fields:
 /// it practically never appears in real titles).
 #[allow(dead_code)]
-const PLAYERCTL_FORMAT: &str = "{{title}}\u{1f}{{artist}}\u{1f}{{album}}\u{1f}{{mpris:artUrl}}\u{1f}{{position}}\u{1f}{{mpris:length}}\u{1f}{{status}}";
+const PLAYERCTL_FORMAT: &str = "{{title}}\u{1f}{{artist}}\u{1f}{{album}}\u{1f}{{mpris:artUrl}}\u{1f}{{position}}\u{1f}{{mpris:length}}\u{1f}{{status}}\u{1f}{{playerName}}";
 
 /// Parse the output of `playerctl metadata --format PLAYERCTL_FORMAT`.
 /// `None` when there is no title. MPRIS times are in microseconds.
 #[allow(dead_code)]
 fn parse_playerctl(text: &str) -> Option<PlayerMeta> {
-    let mut f = text.trim_end_matches(['\n', '\r']).splitn(7, '\u{1f}');
+    let mut f = text.trim_end_matches(['\n', '\r']).splitn(8, '\u{1f}');
     let mut next = || f.next().unwrap_or("").trim().to_string();
     let (title, artist, album, art_url) = (next(), next(), next(), next());
     let us_to_ms = |s: String| s.parse::<u64>().ok().map(|v| v / 1000);
     let (position_ms, length_ms) = (us_to_ms(next()), us_to_ms(next()));
     let playing = next().eq_ignore_ascii_case("playing");
+    let app = next();
     if title.is_empty() {
         return None;
     }
-    Some(PlayerMeta { title, artist, album, art_url, position_ms, length_ms, playing })
+    Some(PlayerMeta { title, artist, album, art_url, position_ms, length_ms, playing, app })
 }
 
 /// `file:///home/me/My%20Music/a.jpg` -> `/home/me/My Music/a.jpg`.
@@ -172,7 +206,7 @@ impl CoverCache {
 
 #[cfg(windows)]
 mod imp {
-    use super::{decode_cover, now_playing_string, CoverArt, CoverCache, SharedNowPlaying, SharedTrack, Timeline, TrackInfo};
+    use super::{decode_cover, followed_apps, is_music_app, now_playing_string, CoverArt, CoverCache, SharedNowPlaying, SharedTrack, Timeline, TrackInfo};
     use std::sync::{Arc, Mutex};
     use std::time::{Duration, Instant};
     use windows::Media::Control::{
@@ -249,9 +283,10 @@ mod imp {
 
     fn query_track(cache: &mut CoverCache) -> anyhow::Result<Option<TrackInfo>> {
         let manager = GlobalSystemMediaTransportControlsSessionManager::RequestAsync()?.get()?;
-        let Ok(session) = manager.GetCurrentSession() else {
+        let Some(session) = playing_music_app(&manager).or_else(|| manager.GetCurrentSession().ok()) else {
             return Ok(None);
         };
+        let app = session.SourceAppUserModelId().map(|a| a.to_string()).unwrap_or_default();
         let props = session.TryGetMediaPropertiesAsync()?.get()?;
 
         let title = props.Title()?.to_string();
@@ -262,7 +297,19 @@ mod imp {
         let album = props.AlbumTitle().map(|a| a.to_string()).unwrap_or_default();
         let cover = cache.get(&title, &artist, || read_thumbnail(&props).ok().flatten());
         let timeline = read_timeline(&session).ok().flatten();
-        Ok(Some(TrackInfo { title, artist, album, cover, timeline }))
+        Ok(Some(TrackInfo { title, artist, album, cover, timeline, app }))
+    }
+
+    /// The player of `music_apps` that is playing, if there is one.
+    fn playing_music_app(manager: &GlobalSystemMediaTransportControlsSessionManager) -> Option<GlobalSystemMediaTransportControlsSession> {
+        let apps = followed_apps();
+        if apps.is_empty() {
+            return None;
+        }
+        manager.GetSessions().ok()?.into_iter().find(|s| {
+            let playing = s.GetPlaybackInfo().and_then(|i| i.PlaybackStatus()).is_ok_and(|p| p == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing);
+            playing && s.SourceAppUserModelId().is_ok_and(|a| is_music_app(&a.to_string(), &apps))
+        })
     }
 
     /// The album art the player published through the media session.
@@ -316,7 +363,7 @@ mod imp {
 #[cfg(target_os = "linux")]
 mod imp {
     use super::{
-        decode_cover, file_url_to_path, now_playing_string, parse_playerctl, CoverArt, CoverCache, SharedNowPlaying,
+        decode_cover, file_url_to_path, followed_apps, now_playing_string, parse_playerctl, CoverArt, CoverCache, PlayerMeta, SharedNowPlaying,
         SharedTrack, Timeline, TrackInfo, PLAYERCTL_FORMAT,
     };
     use std::io::Read;
@@ -416,8 +463,13 @@ mod imp {
         Ok((shared, track))
     }
 
-    fn query_track(cache: &mut CoverCache) -> anyhow::Result<Option<TrackInfo>> {
-        let output = Command::new("playerctl")
+    /// What playerctl says about the first of `players` (empty = the player it prefers).
+    fn ask_playerctl(players: &str) -> anyhow::Result<Option<PlayerMeta>> {
+        let mut cmd = Command::new("playerctl");
+        if !players.is_empty() {
+            cmd.arg(format!("--player={players}"));
+        }
+        let output = cmd
             .args(["metadata", "--format", PLAYERCTL_FORMAT])
             .output()
             .map_err(|e| anyhow::anyhow!("playerctl not found: {e}"))?;
@@ -427,7 +479,17 @@ mod imp {
             // all right now — not an error.
             return Ok(None);
         }
-        let Some(m) = parse_playerctl(&String::from_utf8_lossy(&output.stdout)) else {
+        Ok(parse_playerctl(&String::from_utf8_lossy(&output.stdout)))
+    }
+
+    fn query_track(cache: &mut CoverCache) -> anyhow::Result<Option<TrackInfo>> {
+        // A player of `music_apps` that is playing comes before the others.
+        let apps = followed_apps();
+        let music = if apps.is_empty() { None } else { ask_playerctl(&apps.join(","))?.filter(|m| m.playing) };
+        let Some(m) = (match music {
+            Some(m) => Some(m),
+            None => ask_playerctl("")?,
+        }) else {
             return Ok(None);
         };
         let cover = cache.get(&m.title, &m.artist, || fetch_cover(&m.art_url));
@@ -440,7 +502,7 @@ mod imp {
             }),
             _ => None,
         };
-        Ok(Some(TrackInfo { title: m.title, artist: m.artist, album: m.album, cover, timeline }))
+        Ok(Some(TrackInfo { title: m.title, artist: m.artist, album: m.album, cover, timeline, app: m.app }))
     }
 
     /// Load the cover from `mpris:artUrl`: a local `file://` path or an http(s) URL.
@@ -576,13 +638,14 @@ mod tests {
 
     #[test]
     fn parse_playerctl_reads_all_fields() {
-        let line = "Bohemian Rhapsody\u{1f}Queen\u{1f}A Night at the Opera\u{1f}https://i.scdn.co/image/abc\u{1f}83000000\u{1f}354000000\u{1f}Playing\n";
+        let line = "Bohemian Rhapsody\u{1f}Queen\u{1f}A Night at the Opera\u{1f}https://i.scdn.co/image/abc\u{1f}83000000\u{1f}354000000\u{1f}Playing\u{1f}spotify\n";
         let m = parse_playerctl(line).unwrap();
         assert_eq!(m.title, "Bohemian Rhapsody");
         assert_eq!(m.artist, "Queen");
         assert_eq!(m.album, "A Night at the Opera");
         assert_eq!(m.art_url, "https://i.scdn.co/image/abc");
         assert_eq!((m.position_ms, m.length_ms, m.playing), (Some(83_000), Some(354_000), true));
+        assert_eq!(m.app, "spotify");
         // Paused, and a player that publishes less (no album/art/times).
         let m = parse_playerctl("T\u{1f}A\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}Paused").unwrap();
         assert_eq!((m.album.as_str(), m.art_url.as_str(), m.position_ms, m.length_ms, m.playing), ("", "", None, None, false));
@@ -593,6 +656,20 @@ mod tests {
         assert!(parse_playerctl("").is_none());
         let m = parse_playerctl("T\u{1f}A\u{1f}B\u{1f}U\u{1f}abc\u{1f}-5\u{1f}Playing").unwrap();
         assert_eq!((m.position_ms, m.length_ms), (None, None));
+    }
+
+    #[test]
+    fn music_apps_are_found_by_a_part_of_their_name() {
+        let apps = parse_music_apps(" Spotify , vlc,, ");
+        assert_eq!(apps, ["spotify", "vlc"]);
+        for app in ["Spotify.exe", "SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify", "VLC"] {
+            assert!(is_music_app(app, &apps), "{app}");
+        }
+        for app in ["308046B0AF4A39CB", "Chrome", "MSEdge", ""] {
+            assert!(!is_music_app(app, &apps), "{app}");
+        }
+        assert!(is_music_app("Chrome", &parse_music_apps("")));
+        assert!(is_music_app("", &parse_music_apps("spotify, ALL")));
     }
 
     #[test]

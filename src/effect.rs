@@ -413,6 +413,8 @@ pub struct Settings {
     /// Aquarium and sea: the water level follows the load of the CPU / GPU / RAM
     /// (`effect_level` is then not used).
     pub level_source: LevelSource,
+    /// The water level (0-100) when that load is zero; a full load always fills the panel.
+    pub level_min: u32,
     /// Aquarium, sea and ink: the music moves them (taller waves, more ink, brighter light).
     pub reactive: bool,
 }
@@ -431,6 +433,7 @@ impl Default for Settings {
             light: false,
             flip: false,
             level_source: LevelSource::None,
+            level_min: 5,
             reactive: false,
         }
     }
@@ -560,7 +563,10 @@ impl Effect {
     fn water_level(&self, s: &Settings) -> f32 {
         match (s.level_source, self.live_level) {
             (LevelSource::None, _) | (_, None) => s.level.min(100) as f32,
-            (_, Some(l)) => 5.0 + 95.0 * l,
+            (_, Some(l)) => {
+                let min = s.level_min.min(100) as f32;
+                min + (100.0 - min) * l
+            }
         }
     }
 
@@ -1991,6 +1997,22 @@ mod tests {
         st.level_source = LevelSource::None;
         Effect::new().render_at(&mut b, &st, Style::Aquarium, 65, 3.0);
         assert!(a.as_bytes() == b.as_bytes());
+    }
+
+    #[test]
+    fn the_water_level_has_a_minimum_and_a_full_load_fills_the_panel() {
+        let mut st = settings(Style::Aquarium, "lagoon");
+        st.level_source = LevelSource::Cpu;
+        let mut e = Effect::new();
+        for (min, load, level) in [(5, 0.0, 5.0), (5, 1.0, 100.0), (50, 0.0, 50.0), (50, 0.5, 75.0), (50, 1.0, 100.0), (100, 0.3, 100.0)] {
+            st.level_min = min;
+            e.set_live(Some(load), 0.0, true);
+            assert!((e.water_level(&st) - level).abs() < 0.01, "minimum {min}, load {load}");
+        }
+        // a fixed level does not look at it
+        st.level_source = LevelSource::None;
+        st.level = 20;
+        assert_eq!(e.water_level(&st), 20.0);
     }
 
     #[test]

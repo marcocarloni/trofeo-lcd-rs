@@ -82,6 +82,7 @@ windows = { version = "0.58", features = [
     "Win32_Graphics_Direct3D",
     "Win32_Graphics_Direct3D11",
     "Media_Control",
+    "Foundation_Collections",
     "Storage_Streams",
     "Foundation",
 ] }

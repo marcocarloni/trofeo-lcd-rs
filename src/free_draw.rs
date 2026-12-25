@@ -19,6 +19,8 @@ pub struct FreeScreen {
     images: HashMap<(String, u32, u32), Option<Arc<Picture>>>,
     /// The weather icons drawn so far: `(condition, size, light page, one colour)`.
     icons: HashMap<(u8, u32, bool, Option<Rgb>), Arc<Picture>>,
+    /// The album cover, by size and corner radius in pixels; emptied when the track has another one.
+    covers: Vec<(Arc<media::CoverArt>, u32, u32, Arc<Picture>)>,
 }
 
 struct Cached {
@@ -36,7 +38,7 @@ struct Picture {
 
 impl FreeScreen {
     pub fn new() -> FreeScreen {
-        FreeScreen { files: HashMap::new(), images: HashMap::new(), icons: HashMap::new() }
+        FreeScreen { files: HashMap::new(), images: HashMap::new(), icons: HashMap::new(), covers: Vec::new() }
     }
 
     /// The layout `name`, read again when its file changed (looked at once a second).
@@ -94,6 +96,26 @@ impl FreeScreen {
             self.images.clear();
         }
         self.images.insert(key, pic.clone());
+        pic
+    }
+
+    /// The album cover at its size on the screen, with round corners (made once per cover).
+    fn cover_picture(&mut self, cover: &Arc<media::CoverArt>, size: u32, radius: u32) -> Arc<Picture> {
+        self.covers.retain(|(c, ..)| Arc::ptr_eq(c, cover));
+        if let Some((.., pic)) = self.covers.iter().find(|(_, s, r, _)| (*s, *r) == (size, radius)) {
+            return pic.clone();
+        }
+        let mut rgba = Vec::with_capacity((size * size * 4) as usize);
+        if let Some(img) = image::RgbImage::from_raw(cover.width, cover.height, cover.rgb.clone()) {
+            for (x, y, p) in image::imageops::resize(&img, size, size, image::imageops::FilterType::Triangle).enumerate_pixels() {
+                let a = music_screen::corner_coverage(x, y, size, radius as f32);
+                rgba.extend([p.0[0], p.0[1], p.0[2], (a * 255.0).round() as u8]);
+            }
+        } else {
+            rgba.resize((size * size * 4) as usize, 0); // not a picture: nothing to see
+        }
+        let pic = Arc::new(Picture { w: size, h: size, rgba });
+        self.covers.push((cover.clone(), size, radius, pic.clone()));
         pic
     }
 
@@ -174,11 +196,12 @@ impl FreeScreen {
                             while at < fill_w {
                                 let sw = step.min(fill_w - at);
                                 let t = (at + sw / 2.0) / fill_w;
-                                blend_rect(fb, area, x + at, y, sw + 0.5, h_px, gradient_at(e.color.unwrap_or(c), c2, t, phase), 1.0);
+                                let left = if e.reverse { x + w_px - at - sw } else { x + at };
+                                blend_rect(fb, area, left, y, sw + 0.5, h_px, gradient_at(e.color.unwrap_or(c), c2, t, phase), 1.0);
                                 at += step;
                             }
                         }
-                        _ => blend_rect(fb, area, x, y, fill_w, h_px, c, 1.0),
+                        _ => blend_rect(fb, area, if e.reverse { x + w_px - fill_w } else { x }, y, fill_w, h_px, c, 1.0),
                     }
                 }
             }
@@ -207,6 +230,13 @@ impl FreeScreen {
                 let (vals, peaks) = spectrum_el::bars_of(e, feed.as_ref());
                 spectrum_el::draw(fb, area, e, &vals, &peaks);
             }
+            Kind::Cover => {
+                let size = w_px.min(h_px) as u32;
+                let Some(cover) = wd.cover.as_ref().filter(|_| size >= 8) else { return };
+                let pic = self.cover_picture(cover, size, (e.radius / 100.0 * size as f32).round() as u32);
+                let (px, py) = free::place(e, aw, ah, size as f32, size as f32);
+                blit(fb, area, ax + px, ay + py, &pic, e.opacity as f32 / 100.0);
+            }
             Kind::Image => {
                 if w_px < 1.0 || h_px < 1.0 {
                     return;
@@ -229,6 +259,11 @@ fn resolve(text: &str, wd: &layouts::WidgetData) -> String {
 
 fn gb(mb: u64) -> String {
     format!("{:.1}GB", mb as f64 / 1024.0)
+}
+
+/// Whole gigabytes, without the unit (`{ram_used_gb}/{ram_total_gb}` gives `13/32`).
+fn gb_whole(mb: u64) -> String {
+    format!("{:.0}", mb as f64 / 1024.0)
 }
 
 fn rate(kb: f64) -> String {
@@ -254,11 +289,16 @@ fn placeholder(name: &str, wd: &layouts::WidgetData) -> String {
         "ram_used" => gb(wd.used_mb),
         "ram_free" => gb(wd.total_mb.saturating_sub(wd.used_mb)),
         "ram_total" => gb(wd.total_mb),
+        "ram_used_gb" => gb_whole(wd.used_mb),
+        "ram_free_gb" => gb_whole(wd.total_mb.saturating_sub(wd.used_mb)),
+        "ram_total_gb" => gb_whole(wd.total_mb),
         "net_down" => rate(wd.net_kb.0),
         "net_up" => rate(wd.net_kb.1),
         "disk_read" => format!("{:.1}MB/S", wd.disk_mb.0),
         "disk_write" => format!("{:.1}MB/S", wd.disk_mb.1),
         "song" => wd.now_playing.clone().unwrap_or_default(),
+        "song_title" => wd.track.as_ref().map(|(title, _)| title.clone()).unwrap_or_default(),
+        "song_artist" => wd.track.as_ref().map(|(_, artist)| artist.clone()).unwrap_or_default(),
         "time" => fmt_clock(&now, true),
         "time_short" => fmt_clock(&now, false),
         "date" => i18n::date_long(&now),
@@ -550,6 +590,7 @@ mod tests {
             total_mb: 8192,
             net_kb: (850.0, 2048.0),
             now_playing: Some("Song".into()),
+            track: Some(("Title".into(), "Band".into())),
             ..layouts::WidgetData::default()
         }
     }
@@ -565,13 +606,50 @@ mod tests {
         assert_eq!(placeholder("gpu_power", &d), "--", "not available");
         assert_eq!(placeholder("ram", &d), fmt_pct(25.0));
         assert_eq!(placeholder("ram_used", &d), "2.0GB");
+        assert_eq!(resolve("{ram_used_gb}/{ram_free_gb}/{ram_total_gb}", &d), "2/6/8");
+        assert_eq!((gb_whole(13_619), gb_whole(32_461)), ("13".to_string(), "32".to_string()), "13.3 and 31.7");
         assert_eq!(placeholder("net_up", &d), "2.0MB/S");
         assert_eq!(resolve("CPU {cpu} {song}", &d), format!("CPU {} Song", fmt_pct(37.0)));
+        assert_eq!(resolve("{song_title} / {song_artist}", &d), "Title / Band");
+        assert_eq!(resolve("{song_title}{song_artist}", &layouts::WidgetData::default()), "", "nothing plays");
         for (m, _, _) in free::METRICS {
             // every metric the builder offers is one the program can show (None only when absent)
             let _ = metric_number(m, &layouts::WidgetData { cpu_temp: Some(1.0), gpu_pct: Some(1.0), gpu_temp: Some(1), gpu_hotspot: Some(1), cpu_power: Some(1.0), gpu_power: Some(1), cpu_mhz: Some(1), fps: Some(1), ..data() })
                 .unwrap_or_else(|| panic!("{m} has no value"));
         }
+    }
+
+    #[test]
+    fn a_reversed_bar_fills_from_the_right() {
+        for extra in ["", " color2=#00FF00"] {
+            let f = free::parse(&format!("bar x=0 y=0 w=100 h=100 value=cpu color=#FF0000 back=#000000 reverse=true{extra}")).unwrap();
+            assert_eq!(free::parse(&free::render_element(&f.elements[0])).unwrap().elements, f.elements, "written and read back");
+            let mut fb = Framebuffer::new(trofeo_lcd::Resolution::new(100, 10));
+            FreeScreen::new().element(&mut fb, (0, 0, 100, 10), &f.elements[0], &data(), ColorMode::Default, (255, 255, 255));
+            let lit = |x: usize| fb.as_bytes()[(5 * 100 + x) * 3..][..3] != [0, 0, 0];
+            assert_eq!((lit(0), lit(61), lit(65), lit(99)), (false, false, true, true), "37% on the right{extra}");
+        }
+    }
+
+    #[test]
+    fn the_album_cover_is_drawn_in_its_box_with_round_corners_and_only_when_there_is_one() {
+        let f = free::parse("cover x=100 y=100 w=50 h=50 anchor=br radius=20").unwrap();
+        assert_eq!(free::parse(&free::render_element(&f.elements[0])).unwrap().elements, f.elements, "written and read back");
+        let area = (0, 0, 400, 200);
+        let mut s = FreeScreen::new();
+        let mut draw = |cover: Option<Arc<media::CoverArt>>| {
+            let mut fb = Framebuffer::new(trofeo_lcd::Resolution::new(400, 200));
+            s.element(&mut fb, area, &f.elements[0], &layouts::WidgetData { cover, ..data() }, ColorMode::Default, (255, 255, 255));
+            fb
+        };
+        let art = |c: u8| Some(Arc::new(media::CoverArt { width: 2, height: 2, rgb: vec![c; 12] }));
+        let px = |fb: &Framebuffer, x: usize, y: usize| fb.as_bytes()[(y * 400 + x) * 3];
+        let fb = draw(art(200));
+        assert_eq!(px(&fb, 350, 150), 200, "a square of 100 at the bottom right");
+        assert_eq!((px(&fb, 299, 150), px(&fb, 350, 99)), (0, 0), "nothing outside its box");
+        assert_eq!(px(&fb, 399, 199), 0, "the corner is round");
+        assert_eq!(px(&draw(art(90)), 350, 150), 90, "the next track has another cover");
+        assert!(draw(None).as_bytes().iter().all(|b| *b == 0), "no cover, nothing drawn");
     }
 
     #[test]

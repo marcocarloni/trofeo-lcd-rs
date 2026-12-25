@@ -74,6 +74,11 @@ impl State {
         State::default()
     }
 
+    /// Is the CPU or the GPU over its temperature limit?
+    pub fn hot(&self) -> bool {
+        self.active[0] || self.active[1]
+    }
+
     /// Feed the latest readings; returns the alert to show (the first active one), if any.
     pub fn update(&mut self, rules: &Rules, now: Instant, reading: &Reading) -> Option<Active> {
         if !rules.any() {
@@ -166,6 +171,24 @@ mod tests {
 
     fn hot(t: f32) -> Reading {
         Reading { cpu_temp: Some(t), ..Reading::default() }
+    }
+
+    #[test]
+    fn only_the_temperatures_make_it_hot() {
+        let rules = Rules { cpu_temp: 90, gpu_temp: 85, gpu_load: 80, delay_secs: 3, ..Rules::default() };
+        let (mut s, t0) = (State::new(), Instant::now());
+        let read = |cpu: f32, gpu: f32| Reading { cpu_temp: Some(cpu), gpu_temp: Some(gpu), gpu_load: Some(99.0), ..Reading::default() };
+        let at = |secs: u64| t0 + Duration::from_secs(secs);
+        s.update(&rules, at(0), &read(60.0, 60.0));
+        assert!(s.update(&rules, at(4), &read(60.0, 60.0)).is_some() && !s.hot()); // a busy GPU is not a hot one
+        s.update(&rules, at(5), &read(95.0, 60.0));
+        assert!(!s.hot()); // a short spike
+        s.update(&rules, at(9), &read(95.0, 60.0));
+        assert!(s.hot());
+        s.update(&rules, at(10), &read(89.0, 60.0));
+        assert!(s.hot()); // no flicker around the limit
+        s.update(&rules, at(11), &read(80.0, 60.0));
+        assert!(!s.hot());
     }
 
     #[test]

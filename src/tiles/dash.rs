@@ -2033,6 +2033,9 @@ mod tests {
             gpu_pct: Some(83.0), gpu_temp: Some(71), gpu_hotspot: None, gpu_power: Some(245), fps: Some(144),
             used_mb: 18200, total_mb: 32768, net_kb: (2300.0, 120.0), disk_mb: (35.2, 1.4),
             now_playing: Some("Artist - A very long song title that has to be cut with dots".into()),
+            track: None,
+            cover: None,
+            track_playing: false,
             weather: Some(crate::weather::WeatherSnapshot {
                 temp_c: 21.0, humidity: Some(55), code: 61,
                 icon: weather_icon::WeatherIcon::Rain, city: Some("Milano".into()), forecast: Vec::new(),

@@ -238,7 +238,8 @@ speed and the brightness.
 | `effect_fps` | `--effect-fps` | `1`-`30` | `8` |
 | `effect_theme` | `--effect-theme` | `dark` / `light` (`matrix`, `rain`, `aquarium`, `sea`, `ink`, `network` and `globe`: a white background instead of a dark one; the other styles ignore it) | `dark` |
 | `effect_flip` | `--effect-flip` | `true` / `false` (`aquarium` only: upside down, the water hangs from the top of the panel, the light rays and the bubbles go the other way; `effect_level` is then measured from the top) | `false` |
-| `effect_level_source` | `--effect-level-source` | `none` / `cpu` / `gpu` / `ram` (`aquarium` and `sea`: the water level follows that load, smoothly, never below 5 %; `effect_level` is then not used; if the reading is missing the level of `effect_level` is used) | `none` |
+| `effect_level_source` | `--effect-level-source` | `none` / `cpu` / `gpu` / `ram` (`aquarium` and `sea`: the water level follows that load, smoothly, from `effect_level_min` up; `effect_level` is then not used; if the reading is missing the level of `effect_level` is used) | `none` |
+| `effect_level_min` | `--effect-level-min` | `0`-`100` % (`aquarium` and `sea` with `effect_level_source`: where the water stands with no load; a full load always fills the panel) | `5` |
 | `effect_reactive` | `--effect-reactive` | `true` / `false` (`aquarium`, `sea`, `ink`, `veil`: the music moves them: taller waves and brighter light with the bass, more and faster ink, wider bands; the frame rate rises to at least 15, a load-driven level to at least 10) | `false` |
 | `effect_level` | `--effect-level` | `0`-`100` % (`aquarium` and `sea`: how high the water reaches, `0` empty, `100` full; `veil`: how many specks float about, `0` none; `network` and `globe`: how many nodes, `0` few, `100` many) | `50` |
 
@@ -557,11 +558,18 @@ spectrum_rainbow_speed = 10
 | `music_screen` | `--music-screen` | `true`/`false` | `false` |
 | `music_layout` | `--music-layout` | `classic` / `vinyl` / `poster` / `minimal` / `radial` / `equalizer` / `wave` / `cassette` / `vu` | `classic` |
 | `music_clock` | `--music-clock` | `true`/`false` (new designs) | `true` |
+| `music_clock_size` | `--music-clock-size` | `50`-`300` % of the size of the design (new designs) | `100` |
+| `music_times_size` | `--music-times-size` | `50`-`300` %: the times under the progress bar (new designs) | `100` |
 | `music_album` | `--music-album` | `true`/`false` (new designs) | `true` |
 | `music_glow` | `--music-glow` | `0`-`100` (new designs) | `50` |
 | `music_colors` | `--music-colors` | one or more colors (new designs) | from the cover |
 | `music_font` | `--music-font` | `auto` / `smooth` / `pixel` | `auto` |
 | `music_text_color` | `--music-text-color` | color | white |
+| `music_text_plain` | `--music-text-plain` | `true`/`false`: all the text in that color, not tinted or dimmed (new designs) | `false` |
+| `music_apps` | `--music-apps` | part of the names of the programs, with commas (`spotify, vlc`); empty or `all` = any | any |
+| `leds_music` | `--leds-music` | `true`/`false`: the LEDs of the PC in the color of the cover, through OpenRGB | `false` |
+| `leds_brightness` | `--leds-brightness` | `5`-`100` | `100` |
+| `leds_tune` | `--leds-tune` | `device: red/green/blue` in %, with commas; if needed a fourth number, the depth (`0.4`-`4`) | none |
 | `music_bg` | `--music-bg` | `gradient` / `blur` / `color` / `solid` / `none` / `effect` | `gradient` |
 | `music_bg_brightness` | `--music-bg-brightness` | `0`-`100` | `40` |
 | `music_bg_blur` | `--music-bg-blur` | `0`-`100` (only `blur`) | `70` |
@@ -579,6 +587,18 @@ the accent color (artist line, progress bar, spectrum) is taken
 from the cover, so every album gets its own look. Titles too long to fit scroll.
 In portrait orientation the cover goes on top, the text below it and the
 spectrum at the bottom. When the music stops the normal screen/layout comes back.
+
+- **Only some programs** (`music_apps = spotify`, *applies live*). Any program that reports what it plays
+  opens the music screen, a video in the browser too. With `music_apps` only the programs named there do;
+  while one of them plays, its track is the one shown, even if another program is newer. The other screens
+  go on showing what any program plays.
+- **LEDs of the PC** (`leds_music = true`, *applies live*). While the music screen is shown, every LED that
+  OpenRGB controls fades to the color of the cover. It needs OpenRGB running with **Settings → SDK Server →
+  Enable** (or started with `--server`). The effects of its Effects plugin are paused meanwhile and start
+  again afterwards; without them, the modes and colors of before come back. Nothing is saved to the devices.
+  LEDs of different makes show the same color differently: `leds_tune = vengeance: 100/80/100, g502: 100/85/90`
+  lowers the red, green or blue of a device (part of its name in OpenRGB) until it matches the others.
+  A fourth number deepens the colors of LEDs that look washed out (`msi: 100/90/100/2.2`; 1 = as they are, below 1 = lighter).
 
 - **Designs** (`music_layout`, *applies live*). Besides the classic card there are eight more
   designs, picked in the settings editor (Music section) or with `music_layout = ...`. All of them show
@@ -845,6 +865,7 @@ night_brightness = 15
 | `alert_ram` | `--alert-ram` | `0`-`100` (% of memory used, `0` = off) | `0` |
 | `alert_delay` | `--alert-delay` | `0`-`600` (seconds) | `3` |
 | `alert_color` | `--alert-color` | a color | red |
+| `leds_hot` | `--leds-hot` | a color: the LEDs of the PC while `alert_cpu_temp` or `alert_gpu_temp` is exceeded, through OpenRGB (see `leds_music`) | off |
 
 When a reading stays **above its limit for `alert_delay` seconds**, the whole screen gets a pulsing
 border and a bar at the top with the reading (`CPU TEMP 91C`), drawn on top of every screen. A short
@@ -871,6 +892,7 @@ alert_color = 255,160,0
 | `profile` | `--profile` | the name of a profile | none |
 | `profile_key` | `--profile-key` | a hotkey such as `ctrl+alt+p` or `shift+f9` *(restart, Windows)* | none |
 | `profile_rules` | `--profile-rules` | `program=profile, program=profile` *(Windows)* | none |
+| `profile_steam_games` | — | the name of a profile: used for every game installed by Steam, new ones included *(Windows)* | none |
 
 A profile is a few settings that are laid over your configuration file **while it is in use**, and that you can switch at any moment without touching the file: another layout and brightness for gaming, a quiet theme for work, a dim one for the evening. It is a text file `profiles/<name>.profile` in a `profiles` folder next to the configuration file, with `key = value` lines:
 
@@ -890,8 +912,9 @@ theme = neon
 - **By hand**: the tray menu (*Profile*, Windows), the settings editor (*Screens → Profiles → Use*) or the hotkey. The choice is saved in `profiles/active`, not in your configuration file, and `trofeo_lcd` follows within a second. *No profile* is also a choice; *Let the file decide* in the editor forgets the choice.
 - **Hotkey** `profile_key = ctrl+alt+p`: every press goes to the next profile (none → first → … → last → none). Modifiers `ctrl`, `alt`, `shift`, `win`; keys `f1`-`f12`, `a`-`z`, `0`-`9`, `printscreen`; a letter or digit needs a modifier. A restart is needed to change it. Windows only.
 - **Rules** `profile_rules = mygame.exe=gaming, code.exe=work`: while that program (the name of its `.exe`, case does not matter) is the one in the foreground, its profile is used. The profile goes back **5 seconds after** leaving the program, so a quick Alt-Tab does not make the screen flip. Windows (on Linux under X11 the program name is found too). Checked every 2 seconds, and only when there are rules.
+- **Steam games** `profile_steam_games = gaming`: the profile for any program that runs from the `steamapps/common` folder of a Steam library, so a game you install later needs no rule. A rule in `profile_rules` wins over it.
 
-In the settings editor, *Screens → Profiles* lists the profiles, makes a new one (*Fill with the settings I changed* starts from what your file says; remove the lines you do not want) and edits the existing ones. Nothing runs while there are no profiles and none of the three keys is set.
+In the settings editor, *Screens → Profiles* sets the profile of each program and of the Steam games, lists the profiles, makes a new one (*Fill with the settings I changed* starts from what your file says; remove the lines you do not want) and edits the existing ones. Nothing runs while there are no profiles and none of the three keys is set.
 
 ## Themes
 
@@ -1358,14 +1381,15 @@ ring  x=80 y=62 w=30 h=70 anchor=c value=gpu text="{gpu}"
 
 - **Positions and sizes are percentages of the screen** (`x`, `y`, `w`, `h`), so the same file fits a landscape and a portrait panel. `x`, `y` is where the `anchor` point of the element goes: `tl` (top left, the default), `t`, `tr`, `l`, `c` (centre), `r`, `bl`, `b`, `br`.
 - **Elements are drawn in the order of the file** (the last one is on top), over the background of the configuration.
-- `text`: `text="..."`, `size` (the scale of the font, 1-80), `color`, `font` (`pixel` or `smooth`) and `weight` (`light`, `regular`, `medium`; for the smooth font); `w` is an optional limit of the width (a longer text is made smaller). Inside the text `{name}` is replaced with a live value: `{cpu}` `{gpu}` `{ram}` `{cpu_temp}` `{gpu_temp}` `{gpu_hotspot}` `{cpu_power}` `{gpu_power}` `{cpu_mhz}` `{cpu_freq}` `{fps}` `{ram_used}` `{ram_free}` `{ram_total}` `{net_down}` `{net_up}` `{disk_read}` `{disk_write}` `{song}` `{time}` `{time_short}` `{date}` `{weather_temp}` `{weather_city}` `{cpu_name}` `{gpu_name}`, and, with a [Pi-hole](#pi-hole), `{pihole_queries}` `{pihole_blocked}` `{pihole_percent}` `{pihole_domains}` and more. A value that is not available on your PC shows `--`.
-- `bar`: `w`, `h`, `value=` one of `cpu gpu ram cpu_temp gpu_temp gpu_hotspot cpu_power gpu_power cpu_mhz fps pihole_percent pihole_cached_percent pihole_forwarded_percent`, `min` (0) and `max` (the usual maximum of the value), `color` (default: by level), `back` (the track), `color2` (a second color: the filled part runs from `color` to it) and `flow` (seconds per loop of a gradient that flows along; 0 = still), `hot=` and `hot_color=` (from that value up the bar takes that color).
+- `text`: `text="..."`, `size` (the scale of the font, 1-80), `color`, `font` (`pixel` or `smooth`) and `weight` (`light`, `regular`, `medium`; for the smooth font); `w` is an optional limit of the width (a longer text is made smaller). Inside the text `{name}` is replaced with a live value: `{cpu}` `{gpu}` `{ram}` `{cpu_temp}` `{gpu_temp}` `{gpu_hotspot}` `{cpu_power}` `{gpu_power}` `{cpu_mhz}` `{cpu_freq}` `{fps}` `{ram_used}` `{ram_free}` `{ram_total}` `{ram_used_gb}` `{ram_free_gb}` `{ram_total_gb}` (whole gigabytes without the unit) `{net_down}` `{net_up}` `{disk_read}` `{disk_write}` `{song}` `{song_title}` `{song_artist}` `{time}` `{time_short}` `{date}` `{weather_temp}` `{weather_city}` `{cpu_name}` `{gpu_name}`, and, with a [Pi-hole](#pi-hole), `{pihole_queries}` `{pihole_blocked}` `{pihole_percent}` `{pihole_domains}` and more. A value that is not available on your PC shows `--`.
+- `bar`: `w`, `h`, `value=` one of `cpu gpu ram cpu_temp gpu_temp gpu_hotspot cpu_power gpu_power cpu_mhz fps pihole_percent pihole_cached_percent pihole_forwarded_percent`, `min` (0) and `max` (the usual maximum of the value), `color` (default: by level), `back` (the track), `color2` (a second color: the filled part runs from `color` to it) and `flow` (seconds per loop of a gradient that flows along; 0 = still), `reverse=true` (filled from the right end), `hot=` and `hot_color=` (from that value up the bar takes that color).
 - `ring`: like `bar` (`w`, `h` give the size, the ring is a circle in it), plus `thick` (% of the radius) and `text` (shown in the middle, sized to fit).
 - `rect`: `w`, `h`, `color`, `opacity` (0-100) and `radius` (rounded corners, 0-50, a % of the shorter side; 50 is a pill).
 - `calendar`, `weather`, `forecast`: the month, the weather now and the next days. See [Calendar and weather](#calendar-and-weather).
 - `cozy`: a fire, falling snow, a string of lights, smoke, fireflies, flying cars, sea waves, the northern lights, bubbles, fish or a little train. See [Cozy scenes](#cozy-scenes).
 - `spectrum`: the music spectrum, as a row, a column or a circle, with its own colours, the left or the right channel, or only the bass, the mids or the highs. See [The spectrum in a layout](#the-spectrum-in-a-layout).
 - `image`: `file="C:\Pictures\logo.png"` (a path, or relative to the folder of the configuration file), `w`, `h` (the picture is fitted in), `opacity`. PNG, JPEG, GIF (first frame), BMP, WebP.
+- `cover`: the album cover of the track the player reports, `w`, `h` (the cover is the biggest square in it), `radius` (rounded corners, 0-50) and `opacity`. Nothing is drawn when nothing plays or the player gives no cover.
 - A mistake is written on the screen with its line number (and in the console), and the rest of your settings keep working. The file is looked at again once a second, so what you save appears at once without a restart.
 
 **The builder**: drag a box to move it, drag the corner to resize it (everything but a text; a text is sized with its *Text size*), click an element (or its entry in the list) to edit it on the right. Arrows nudge by half a percent, Delete removes, Ctrl+D copies, Ctrl+Z / Ctrl+Y undo and redo, and Alt while dragging turns the snapping off (positions snap to half a percent and to the edges and middle). *Lock* stops the mouse from moving an element (for a background rectangle). Every change is saved at once; *Add it to the screens* puts the layout in your `layout` list, and then the screen follows your work as you make it. To share a layout, give the `.layout` file to someone; they put it in their `layouts` folder.
@@ -1975,6 +1999,8 @@ What is shown while a game runs (see [the automatic gaming screen](#the-automati
 | `gaming_details` | any of `session, total, resolution, memory, store` (`none` = no facts) | `session, total, resolution` |
 | `gaming_cover` | `true` / `false`: the Steam cover where the design has room | `true` |
 | `gaming_clock` | `true` / `false` | `true` |
+| `gaming_music` | `true` / `false`: title and artist of the song while music plays (`neon` design) | `false` |
+| `leds_gaming` | one or more colors: the LEDs of the PC with this screen, through OpenRGB (see `leds_music`); several flow into each other | off |
 | `gaming_palette` / `gaming_colors` | `default` or a preset of `dash_palette` / your own colors, e.g. `#FF2BD6, #00E5FF` | the design's colors |
 | `gaming_font` / `gaming_text_color` | `auto` (the design's: pixel for arcade), `smooth`, `pixel` / a color | `auto` / by design |
 | `gaming_bg` | `design` (the gradient of the design), `global`, `color`, `gradient`, `effect`, `image` | `design` |

@@ -1137,6 +1137,21 @@ fn save_file_dialog(l: Lang, start: &Path) -> Option<PathBuf> {
 }
 
 /// Draws one setting. Returns nothing: it changes `ed`.
+/// A list of the profiles there are; `none` (when given) is the choice of no profile. True when changed.
+fn profile_combo(ui: &mut egui::Ui, id: &str, now: &mut String, names: &[String], none: &str, l: Lang) -> bool {
+    let before = now.clone();
+    let shown = if now.is_empty() { none.to_string() } else if names.contains(now) { now.clone() } else { format!("{now} {}", tr(l, "(missing)", "(manca)")) };
+    egui::ComboBox::from_id_salt(id).selected_text(shown).width(150.0).height(menu_height(ui)).show_ui(ui, |ui| {
+        if !none.is_empty() {
+            ui.selectable_value(now, String::new(), none);
+        }
+        for n in names {
+            ui.selectable_value(now, n.clone(), n);
+        }
+    });
+    *now != before
+}
+
 fn field_row(ui: &mut egui::Ui, ed: &mut Ed, f: &Field, l: Lang) {
     let is_set = ed.get(&f.key).is_some();
     let wide = matches!(f.kind, Kind::Multi(_) | Kind::Layout | Kind::Tiles | Kind::TileColumn | Kind::Panels { .. } | Kind::ColorList | Kind::BarColor);
@@ -1356,6 +1371,11 @@ struct App {
     prof_name: String,
     prof_text: String,
     prof_msg: Option<(String, bool)>,
+    /// What is being typed in the controls of the profile, and the words to look for a setting to add.
+    prof_bufs: HashMap<String, String>,
+    prof_find: String,
+    /// The rule being added: program and profile.
+    rule_new: (String, String),
     /// The visual builder of free layouts.
     builder: builder::Builder,
     /// The Screens bar: what "Which is which?" found, and the screen being removed.
@@ -1426,6 +1446,9 @@ impl App {
             prof_name: String::new(),
             prof_text: String::new(),
             prof_msg: None,
+            prof_bufs: HashMap::new(),
+            prof_find: String::new(),
+            rule_new: (String::new(), String::new()),
             builder: builder::Builder::new(),
             screens_info: None,
             remove_screen: None,
@@ -2296,6 +2319,121 @@ impl App {
         });
     }
 
+    /// "Profiles": which program brings which profile (`profile_steam_games`, `profile_rules`).
+    fn rules_block(&mut self, ui: &mut egui::Ui) {
+        use trofeo_lcd::profiles as pf;
+        let l = self.lang;
+        let names = pf::list(&dir_of(&self.path).join(pf::FOLDER));
+        ui.add_space(8.0);
+        ui.label(RichText::new(tr(l, "The profile of each program", "Il profilo di ogni programma")).strong().color(Color32::from_rgb(140, 190, 255)));
+        ui.separator();
+        ui.horizontal(|ui| {
+            ui.label(tr(l, "Every Steam game", "Tutti i giochi Steam"));
+            let mut now = self.ed.get("profile_steam_games").unwrap_or_default();
+            if profile_combo(ui, "steam_games", &mut now, &names, tr(l, "(no profile)", "(nessun profilo)"), l) {
+                if now.is_empty() {
+                    self.ed.unset("profile_steam_games");
+                } else {
+                    self.ed.set("profile_steam_games", &now);
+                }
+            }
+        });
+        ui.label(RichText::new(tr(
+            l,
+            "Games you install later are included. A program in the list below keeps its own profile.",
+            "Vale anche per i giochi che installerai. Un programma nell'elenco qui sotto tiene il suo profilo.",
+        )).weak().small());
+        // a line with a mistake is left to the text box above
+        let Ok(mut rules) = pf::parse_rules(&self.ed.get("profile_rules").unwrap_or_default()) else {
+            ui.colored_label(Color32::from_rgb(255, 190, 90), tr(l, "\"Switch by program\" above has a mistake.", "\"Cambia in base al programma\" qui sopra contiene un errore."));
+            return;
+        };
+        let (mut changed, mut gone) = (false, None);
+        egui::Grid::new("profile_rules").num_columns(3).show(ui, |ui| {
+            for (i, (exe, name)) in rules.iter_mut().enumerate() {
+                ui.label(RichText::new(exe.as_str()).monospace());
+                changed |= profile_combo(ui, &format!("rule{i}"), name, &names, "", l);
+                if ui.small_button("x").on_hover_text(tr(l, "Remove", "Togli")).clicked() {
+                    gone = Some(i);
+                }
+                ui.end_row();
+            }
+        });
+        if let Some(i) = gone {
+            rules.remove(i);
+            changed = true;
+        }
+        ui.horizontal_wrapped(|ui| {
+            ui.add(egui::TextEdit::singleline(&mut self.rule_new.0).desired_width(170.0).hint_text("mygame.exe"));
+            if ui.small_button(tr(l, "Choose the program...", "Scegli il programma...")).clicked() {
+                if let Some(n) = pick_file(tr(l, "Program", "Programma"), None).and_then(|p| p.file_name().map(|n| n.to_string_lossy().to_string())) {
+                    self.rule_new.0 = n;
+                }
+            }
+            profile_combo(ui, "rule_new", &mut self.rule_new.1, &names, tr(l, "(profile)", "(profilo)"), l);
+            let exe = self.rule_new.0.trim().to_ascii_lowercase();
+            let ok = !exe.is_empty() && !exe.contains([',', '=', '#']) && !self.rule_new.1.is_empty();
+            if ui.add_enabled(ok, egui::Button::new(tr(l, "Add", "Aggiungi"))).clicked() {
+                rules.retain(|(e, _)| *e != exe);
+                rules.push((exe, std::mem::take(&mut self.rule_new.1)));
+                self.rule_new.0.clear();
+                changed = true;
+            }
+        });
+        if changed {
+            if rules.is_empty() {
+                self.ed.unset("profile_rules");
+            } else {
+                self.ed.set("profile_rules", &rules.iter().map(|(e, n)| format!("{e}={n}")).collect::<Vec<_>>().join(", "));
+            }
+            self.ed.bufs.remove("profile_rules");
+        }
+    }
+
+    /// The settings of the profile being edited, each with its own control, and a way to add one.
+    /// They are the lines of the text under them.
+    fn profile_controls(&mut self, ui: &mut egui::Ui) {
+        let l = self.lang;
+        let mut ed = Ed::new(ConfDoc::parse(&self.prof_text));
+        ed.bufs = std::mem::take(&mut self.prof_bufs);
+        ui.push_id("profile_controls", |ui| {
+            for key in ed.doc.keys() {
+                if let Some(f) = self.fields.iter().find(|f| f.key == key) {
+                    field_row(ui, &mut ed, f, l);
+                }
+            }
+            ui.horizontal_wrapped(|ui| {
+                ui.label(tr(l, "Add a setting:", "Aggiungi un'impostazione:"));
+                ui.add(egui::TextEdit::singleline(&mut self.prof_find).desired_width(170.0).hint_text(tr(l, "search: song, layout...", "cerca: brano, layout...")));
+            });
+            let words = self.prof_find.trim().to_lowercase();
+            if words.chars().count() >= 2 {
+                let mut added = false;
+                let found = self.fields.iter().filter(|f| {
+                    !f.restart && !f.key.starts_with("profile") && !ed.doc.is_set(&f.key) && (f.key.contains(&words) || label(f, l).to_lowercase().contains(&words)) && {
+                        let d = ed.default_of(f);
+                        !d.is_empty() && schema::check_value(f, &d)
+                    }
+                });
+                let found: Vec<&Field> = found.take(12).collect();
+                for f in found {
+                    if ui.selectable_label(false, format!("+ {}  ({})", label(f, l), f.key)).clicked() {
+                        let d = ed.default_of(f);
+                        ed.set(&f.key, &d);
+                        added = true;
+                    }
+                }
+                if added {
+                    self.prof_find.clear();
+                }
+            }
+        });
+        if ed.rev > 0 {
+            self.prof_text = ed.doc.to_text();
+        }
+        self.prof_bufs = ed.bufs;
+    }
+
     /// "Profiles": the ones there are (use, edit, open) and a box to make or change one.
     fn profiles_block(&mut self, ui: &mut egui::Ui) {
         use trofeo_lcd::profiles as pf;
@@ -2372,6 +2510,7 @@ impl App {
                 self.prof_text = text;
             }
         });
+        self.profile_controls(ui);
         ui.add(
             egui::TextEdit::multiline(&mut self.prof_text)
                 .font(egui::TextStyle::Monospace)
@@ -2589,6 +2728,9 @@ impl App {
                         ui.separator();
                     }
                 }
+                if f.key == "profile_steam_games" {
+                    continue; // chosen from a list, with the rules below
+                }
                 field_row(ui, &mut self.ed, f, l);
                 if show_test && f.key == "hid_rgb565" {
                     lcd_test_box(ui, &mut self.lcd_test, &mut self.ed, exe.as_deref(), &workdir, l);
@@ -2596,6 +2738,7 @@ impl App {
                 }
             }
             if self.section == "profiles" {
+                self.rules_block(ui);
                 ui.add_space(14.0);
                 self.profiles_block(ui);
             }
@@ -3001,6 +3144,66 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+
+    /// Draws `page` twice (egui learns the sizes in the first pass), then clicks on the text `on`.
+    fn click(app: &mut App, on: &str, page: fn(&mut App, &mut egui::Ui)) {
+        fn find(s: &egui::Shape, on: &str) -> Option<egui::Pos2> {
+            match s {
+                egui::Shape::Text(t) if t.galley.text() == on => Some(t.pos + t.galley.size() / 2.0),
+                egui::Shape::Vec(v) => v.iter().find_map(|s| find(s, on)),
+                _ => None,
+            }
+        }
+        let ctx = egui::Context::default();
+        let mut frame = |events: Vec<egui::Event>| {
+            let screen_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1100.0, 3000.0)));
+            let input = egui::RawInput { screen_rect, events, ..Default::default() };
+            ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| page(app, ui));
+            })
+        };
+        frame(vec![]);
+        let out = frame(vec![]);
+        let pos = out.shapes.iter().find_map(|s| find(&s.shape, on)).unwrap_or_else(|| panic!("'{on}' is not on the page"));
+        let button = |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+        frame(vec![egui::Event::PointerMoved(pos)]);
+        frame(vec![button(true)]);
+        frame(vec![button(false)]);
+    }
+
+    #[test]
+    fn the_profiles_page_edits_the_rules_and_the_settings_of_a_profile() {
+        let dir = std::env::temp_dir().join(format!("trofeo_cfg_profiles_{}", std::process::id()));
+        let folder = dir.join(trofeo_lcd::profiles::FOLDER);
+        std::fs::create_dir_all(&folder).unwrap();
+        trofeo_lcd::profiles::save_text(&folder, "gaming", "gaming_layout = neon\n").unwrap();
+        let conf = dir.join("trofeo.conf");
+        std::fs::write(&conf, "profile_rules = steam=gaming\nprofile_steam_games = gaming\n").unwrap();
+        let mut app = App::new(conf, Lang::En, None, None);
+        app.prof_text = "gaming_layout = neon\n".to_string();
+
+        // looking at the page changes nothing
+        click(&mut app, "Your profiles", |a, ui| {
+            a.rules_block(ui);
+            a.profiles_block(ui);
+        });
+        assert_eq!((app.ed.rev, app.prof_text.as_str()), (0, "gaming_layout = neon\n"));
+
+        app.rule_new = ("MyGame.exe".to_string(), "gaming".to_string());
+        click(&mut app, "Add", App::rules_block);
+        assert_eq!(app.ed.get("profile_rules").as_deref(), Some("steam=gaming, mygame.exe=gaming"));
+        assert!(app.rule_new.0.is_empty());
+        click(&mut app, "x", App::rules_block);
+        assert_eq!(app.ed.get("profile_rules").as_deref(), Some("mygame.exe=gaming"), "the first one is taken away");
+        click(&mut app, "x", App::rules_block);
+        assert_eq!(app.ed.get("profile_rules"), None);
+
+        app.prof_find = "gaming_music".to_string();
+        click(&mut app, "+ The song playing  (gaming_music)", App::profile_controls);
+        let doc = ConfDoc::parse(&app.prof_text);
+        assert_eq!((doc.get("gaming_layout").as_deref(), doc.get("gaming_music").as_deref()), (Some("neon"), Some("false")));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
     #[test]
     fn every_field_is_reachable_and_the_example_documents_it() {
         // each setting the editor shows is one the shipped example also mentions

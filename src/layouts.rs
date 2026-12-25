@@ -282,6 +282,12 @@ pub struct WidgetData {
     pub net_kb: (f64, f64),
     pub disk_mb: (f64, f64),
     pub now_playing: Option<String>,
+    /// Title and artist of the track the player reports, apart (`{song_title}`, `{song_artist}`).
+    pub track: Option<(String, String)>,
+    /// Its album cover (the `cover` element).
+    pub cover: Option<std::sync::Arc<crate::media::CoverArt>>,
+    /// The track is playing, not paused.
+    pub track_playing: bool,
     pub weather: Option<crate::weather::WeatherSnapshot>,
     /// Latest headlines/items from `ticker_source` (see `ticker.rs`), in the
     /// order they were fetched.

@@ -63,10 +63,12 @@ pub enum Kind {
     /// A cosy object (3.10.0): a fire, falling snow or a string of lights, drawn from shapes and
     /// moving a little when `cozy_animation` allows it.
     Cozy,
+    /// The album cover of the track the player reports; nothing is drawn without one.
+    Cover,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 10] = [Kind::Text, Kind::Bar, Kind::Ring, Kind::Rect, Kind::Image, Kind::Spectrum, Kind::Calendar, Kind::Weather, Kind::Forecast, Kind::Cozy];
+    pub const ALL: [Kind; 11] = [Kind::Text, Kind::Bar, Kind::Ring, Kind::Rect, Kind::Image, Kind::Spectrum, Kind::Calendar, Kind::Weather, Kind::Forecast, Kind::Cozy, Kind::Cover];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -80,6 +82,7 @@ impl Kind {
             Kind::Weather => "weather",
             Kind::Forecast => "forecast",
             Kind::Cozy => "cozy",
+            Kind::Cover => "cover",
         }
     }
 
@@ -172,7 +175,7 @@ pub const METRICS: &[(&str, &str, f32)] = &[
 /// What `{...}` in a text can be: every metric (written with its unit) and these.
 pub const PLACEHOLDERS: &[&str] = &[
     "cpu", "gpu", "ram", "cpu_temp", "gpu_temp", "gpu_hotspot", "cpu_power", "gpu_power", "cpu_mhz", "fps", "cpu_freq",
-    "ram_used", "ram_free", "ram_total", "net_down", "net_up", "disk_read", "disk_write", "song", "time", "time_short", "date",
+    "ram_used", "ram_free", "ram_total", "ram_used_gb", "ram_free_gb", "ram_total_gb", "net_down", "net_up", "disk_read", "disk_write", "song", "song_title", "song_artist", "time", "time_short", "date",
     "weather_temp", "weather_city", "cpu_name", "gpu_name",
     "pihole_queries", "pihole_blocked", "pihole_allowed", "pihole_percent", "pihole_cached_percent", "pihole_forwarded_percent", "pihole_domains",
     "pihole_cached", "pihole_forwarded", "pihole_clients", "pihole_status",
@@ -312,6 +315,8 @@ pub struct Element {
     pub from: u32,
     /// Weather and forecast: the icons for a light page (darker clouds).
     pub light: bool,
+    /// Bar: filled from the right end.
+    pub reverse: bool,
     /// Cozy: what is drawn.
     pub object: CozyObject,
     /// Cozy: may move (when `cozy_animation` and the switch of its object allow it).
@@ -335,6 +340,7 @@ impl Element {
             Kind::Weather => (12.0, 24.0),
             Kind::Forecast => (48.0, 22.0),
             Kind::Cozy => (16.0, 30.0),
+            Kind::Cover => (10.0, 40.0),
         };
         Element {
             kind,
@@ -373,6 +379,7 @@ impl Element {
             days: 5,
             from: 0,
             light: false,
+            reverse: false,
             object: CozyObject::Fire,
             anim: true,
             react: true,
@@ -498,7 +505,7 @@ fn color(key: &str, v: &str) -> Result<Rgb, String> {
 fn parse_line(line: &str) -> Result<Element, String> {
     let w = words(line)?;
     let kind_word = w.first().map(|s| s.to_ascii_lowercase()).unwrap_or_default();
-    let kind = Kind::parse(&kind_word).ok_or_else(|| format!("'{kind_word}' is not an element (text, bar, ring, rect, image, spectrum, calendar, weather, forecast, cozy)"))?;
+    let kind = Kind::parse(&kind_word).ok_or_else(|| format!("'{kind_word}' is not an element (text, bar, ring, rect, image, spectrum, calendar, weather, forecast, cozy, cover)"))?;
     let mut e = Element::new(kind);
     if kind == Kind::Text {
         e.text.clear();
@@ -549,6 +556,7 @@ fn parse_line(line: &str) -> Result<Element, String> {
             "days" => e.days = number(&k, v, 1.0, 7.0)? as u32,
             "from" => e.from = number(&k, v, 0.0, 6.0)? as u32,
             "light" => e.light = boolean(&k, v)?,
+            "reverse" => e.reverse = boolean(&k, v)?,
             "object" => e.object = CozyObject::parse(&v.to_ascii_lowercase()).ok_or_else(|| format!("object: '{v}' is not one of {}", CozyObject::NAMES.trim_end_matches(" | ")))?,
             "anim" => e.anim = boolean(&k, v)?,
             "react" => e.react = boolean(&k, v)?,
@@ -685,7 +693,10 @@ pub fn render_element(e: &Element) -> String {
             s.push_str(&format!(" flow={}", fmt_num(e.flow)));
         }
     }
-    if e.kind == Kind::Rect && e.radius != d.radius {
+    if e.kind == Kind::Bar && e.reverse {
+        s.push_str(" reverse=true");
+    }
+    if matches!(e.kind, Kind::Rect | Kind::Cover) && e.radius != d.radius {
         s.push_str(&format!(" radius={}", fmt_num(e.radius)));
     }
     if e.kind == Kind::Forecast {
@@ -728,7 +739,7 @@ pub fn render_element(e: &Element) -> String {
     if e.kind == Kind::Ring && e.thick != d.thick {
         s.push_str(&format!(" thick={}", fmt_num(e.thick)));
     }
-    if matches!(e.kind, Kind::Rect | Kind::Image) && e.opacity != 100 {
+    if matches!(e.kind, Kind::Rect | Kind::Image | Kind::Cover) && e.opacity != 100 {
         s.push_str(&format!(" opacity={}", e.opacity));
     }
     if matches!(e.kind, Kind::Text | Kind::Ring | Kind::Calendar | Kind::Forecast) {

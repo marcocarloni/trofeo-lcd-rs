@@ -169,6 +169,8 @@ pub struct Settings {
     pub info: bool,
     pub details: Vec<Detail>,
     pub clock: bool,
+    /// The song and its artist while music plays, where the design has room for it (neon).
+    pub music: bool,
     /// The cover of the game (Steam), where the design has room for it.
     pub cover: bool,
     /// 0-100: strength of the glow around numbers and lines.
@@ -195,6 +197,7 @@ impl Default for Settings {
             info: true,
             details: vec![Detail::Session, Detail::Total, Detail::Resolution],
             clock: true,
+            music: false,
             cover: true,
             glow: 60,
         }
@@ -330,6 +333,9 @@ pub fn parse(file: &ConfigFile) -> anyhow::Result<Settings> {
     if let Some(v) = boolean("gaming_clock")? {
         s.clock = v;
     }
+    if let Some(v) = boolean("gaming_music")? {
+        s.music = v;
+    }
     if let Some(v) = boolean("gaming_cover")? {
         s.cover = v;
     }
@@ -405,6 +411,8 @@ struct Scene<'a> {
     game: Option<&'a GameInfo>,
     cover: Option<&'a cover::Tex>,
     clock: String,
+    /// Title and artist of the song that plays (`gaming_music`).
+    song: Option<(String, String)>,
     /// What to say when there is no FPS reading (e.g. the program is not run as administrator).
     hint: String,
     /// Changes every second (blinking things).
@@ -1173,9 +1181,10 @@ impl GameScreen {
         };
         let fps = FpsView { now: fps_now, avg, min, max };
         let clock = crate::fmt_clock(&now, false);
+        let song = data.track.clone().filter(|_| s.music && data.track_playing);
         let beat = (secs as u64) % 2 == 0;
         let game_sig = game.map(|g| (g.name.clone(), g.session().as_secs(), g.mem_mb.map(|m| m / 64), g.window, g.playtime_min, g.store, g.fps));
-        let new_sig = format!("{s:?}|{area:?}|{items:?}|{fps:?}|{series:?}|{game_sig:?}|{cover_path:?}|{clock}|{hint}|{:?}|{}", color_mode, s.layout == Layout::Arcade && beat);
+        let new_sig = format!("{s:?}|{area:?}|{items:?}|{fps:?}|{series:?}|{game_sig:?}|{cover_path:?}|{clock}|{song:?}|{hint}|{:?}|{}", color_mode, s.layout == Layout::Arcade && beat);
         if new_sig != *sig {
             if layer.w != aw as usize || layer.h != ah as usize {
                 *layer = Layer::new(aw, ah);
@@ -1194,6 +1203,7 @@ impl GameScreen {
                 game,
                 cover: tex,
                 clock,
+                song,
                 hint: hint.to_string(),
                 beat,
             };
@@ -1437,10 +1447,27 @@ fn draw_neon(p: &mut Painter, sc: &Scene, r: R) {
             mini_stat(p, sx0, y + h * 0.16 + i as f32 * h * 0.165, label, &opt_i(v), hcap * 1.25, ink, 150);
         }
     }
+    // the song that plays: on the grid, under the sun (at the bottom of a tall screen)
+    let mut song_room = 0.0;
+    if let Some((title, artist)) = &sc.song {
+        let sh = if tall { hcap * 4.0 } else { h * 0.17 };
+        song_room = sh + pad * 0.6;
+        let rect = (x + pad, y + h - pad - sh, if tall { w - 2.0 * pad } else { w * 0.5 - pad }, sh);
+        p.layer.fill_rrect_solid((rect.0.round(), rect.1.round(), rect.2.round(), rect.3.round()), 12.0, (6, 0, 18), 190);
+        p.layer.stroke_rrect(rect, 12.0, 2.0, c3, 230);
+        let (inx, room) = (rect.0 + sh * 0.3, rect.2 - sh * 0.6);
+        let (cap, base) = (sh * 0.36, rect.1 + sh * 0.68);
+        // the title may take it all but a third, kept for the artist
+        let t = fit_clip(p, title, cap, if artist.trim().is_empty() { room } else { room * 0.66 }, W::Medium);
+        let tw = p.width(&t, cap, W::Medium);
+        txt(p, inx, base, &t, cap, W::Medium, (255, 255, 255), 255);
+        let a = fit_clip(p, artist, cap * 0.85, room - tw - cap, W::Regular);
+        txt(p, inx + tw + cap, base, &a, cap * 0.85, W::Regular, lerp_rgb(c3, (255, 255, 255), 0.45), 255);
+    }
     // the readings as neon plates
     let n = sc.items.len().max(1);
     let zone = if tall {
-        (x + pad, horizon + pad + hcap * 2.2, w - 2.0 * pad, y + h - horizon - 2.0 * pad - hcap * 2.2)
+        (x + pad, horizon + pad + hcap * 2.2, w - 2.0 * pad, y + h - horizon - 2.0 * pad - hcap * 2.2 - song_room)
     } else {
         (x + w * 0.52, y + pad * 2.0 + hcap * 2.0, w * 0.48 - pad, y + h - pad - (y + pad * 2.0 + hcap * 2.0))
     };

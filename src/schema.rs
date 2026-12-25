@@ -466,6 +466,12 @@ pub fn fields() -> Vec<Field> {
     add(Field::new("alert_color", "screen", "Alert color", "Colore dell'avviso", Color)
         .group("alert")
         .help("Default red", "Predefinito rosso"));
+    add(Field::new("leds_hot", "screen", "Alert: LEDs of the PC when too hot", "Avviso: LED del PC se scalda troppo", Color)
+        .group("alert")
+        .help(
+            "Over the CPU or GPU temperature above, every LED takes this color, through OpenRGB with its SDK server on. Empty = off",
+            "Sopra la temperatura CPU o GPU indicata, tutti i LED prendono questo colore, tramite OpenRGB con il suo server SDK acceso. Vuoto = spento",
+        ));
     add(Field::new("profile", "profiles", "Profile in use", "Profilo in uso", Text)
         .help(
             "The name of a profile (see below). What the profile says wins over this file. The tray menu, the hotkey and the rules below can change it without touching the file",
@@ -481,6 +487,11 @@ pub fn fields() -> Vec<Field> {
         .help(
             "program=profile, comma separated: mygame.exe=gaming, code.exe=work. While that program is in the foreground the profile is used; it goes back 5 seconds after leaving it (Windows)",
             "programma=profilo, separati da virgola: mygame.exe=gaming, code.exe=work. Finché quel programma è in primo piano si usa il profilo; si torna indietro 5 secondi dopo averlo lasciato (Windows)",
+        ));
+    add(Field::new("profile_steam_games", "profiles", "Every Steam game", "Tutti i giochi Steam", Text)
+        .help(
+            "The profile used while any game installed by Steam is in the foreground, new ones included. The rules above win over it (Windows)",
+            "Il profilo usato mentre è in primo piano un gioco installato da Steam, anche quelli nuovi. Le regole qui sopra prevalgono (Windows)",
         ));
     add(Field::new("language", "screen", "Language of the display", "Lingua del display", Choice(LANGUAGES)).def("en"));
     for (k, en, it) in [
@@ -523,6 +534,10 @@ pub fn fields() -> Vec<Field> {
         .def("none")
         .when("background_effect", &["aquarium", "sea"])
         .help("The water rises and falls with the load of the CPU, the graphics card or the RAM (the level above is then not used)", "L'acqua sale e scende con il carico di CPU, scheda video o RAM (il livello sopra non viene usato)"));
+    add(Field::new("effect_level_min", "effect", "Lowest water level", "Livello minimo dell'acqua", int(0, 100))
+        .def("5")
+        .when("effect_level_source", &["cpu", "gpu", "ram"])
+        .help("Where the water stands with no load; at 100% it always fills the panel (aquarium and sea)", "Dove sta l'acqua senza carico; al 100% riempie sempre il pannello (acquario e mare)"));
     add(Field::new("effect_reactive", "effect", "Moves with the music", "Si muove con la musica", Bool)
         .def("false")
         .when("background_effect", &["aquarium", "sea", "ink", "veil"])
@@ -629,6 +644,17 @@ pub fn fields() -> Vec<Field> {
         .when("gaming_info", &["true"])
         .help("Where the design has room for it, for games found in your Steam library", "Dove il design ha spazio, per i giochi trovati nella tua libreria Steam"));
     add(Field::new("gaming_clock", "gaming", "Clock", "Orologio", Bool).def("true").group("game"));
+    add(Field::new("gaming_music", "gaming", "The song playing", "Il brano in riproduzione", Bool)
+        .def("false")
+        .group("game")
+        .when("gaming_layout", &["neon"])
+        .help("Title and artist while music plays (neon design)", "Titolo e artista mentre la musica suona (design neon)"));
+    add(Field::new("leds_gaming", "gaming", "LEDs of the PC: colors with this screen", "LED del PC: colori con questa schermata", ColorList)
+        .group("game")
+        .help(
+            "Through OpenRGB, with its SDK server on. Several colors flow into each other along the LEDs. Empty = the LEDs stay as they are",
+            "Tramite OpenRGB, con il suo server SDK acceso. Più colori sfumano l'uno nell'altro lungo i LED. Vuoto = i LED restano come sono",
+        ));
     add(Field::new("gaming_palette", "gaming", "Colors from a preset", "Colori da un preset", Choice(DASH_PALETTES))
         .def("default")
         .group("look")
@@ -1057,6 +1083,14 @@ pub fn fields() -> Vec<Field> {
         .def("true")
         .when("music_screen", music_on)
         .help("In the new designs (not classic)", "Nei nuovi design (non classic)"));
+    add(Field::new("music_clock_size", "music", "Size of the clock (%)", "Dimensione dell'orologio (%)", int(50, 300))
+        .def("100")
+        .when("music_screen", music_on)
+        .help("In the new designs (not classic)", "Nei nuovi design (non classic)"));
+    add(Field::new("music_times_size", "music", "Size of the times under the bar (%)", "Dimensione dei minuti sotto la barra (%)", int(50, 300))
+        .def("100")
+        .when("music_screen", music_on)
+        .help("In the new designs (not classic)", "Nei nuovi design (non classic)"));
     add(Field::new("music_album", "music", "Album name", "Nome dell'album", Bool)
         .def("true")
         .when("music_screen", music_on)
@@ -1072,6 +1106,31 @@ pub fn fields() -> Vec<Field> {
         ));
     add(Field::new("music_font", "music", "Font", "Font", Choice(&["auto", "smooth", "pixel"])).def("auto").when("music_screen", music_on));
     add(Field::new("music_text_color", "music", "Text color", "Colore del testo", Color).when("music_screen", music_on).help("Empty = white", "Vuoto = bianco"));
+    add(Field::new("music_text_plain", "music", "All the text in one color", "Tutto il testo di un colore", Bool)
+        .def("false")
+        .when("music_screen", music_on)
+        .help("The artist, the album, the clock and the times in the text color, not tinted or dimmed (new designs)", "Artista, album, orologio e minuti nel colore del testo, senza tinte né trasparenze (nuovi design)"));
+
+    add(Field::new("music_apps", "music", "Only for these programs", "Solo per questi programmi", Text)
+        .when("music_screen", music_on)
+        .help(
+            "Part of their names, with commas: spotify, vlc. A video in the browser then does not open the music screen. Empty = any program",
+            "Una parte del nome, separati da virgole: spotify, vlc. Così un video nel browser non apre la schermata musica. Vuoto = qualsiasi programma",
+        ));
+    add(Field::new("leds_music", "music", "LEDs of the PC in the color of the cover", "LED del PC del colore della copertina", Bool)
+        .def("false")
+        .when("music_screen", music_on)
+        .help(
+            "Through OpenRGB, with its SDK server on: while the music screen is shown its effects are paused, then they start again",
+            "Tramite OpenRGB, con il suo server SDK acceso: mentre si vede la schermata musica i suoi effetti sono in pausa, poi ripartono",
+        ));
+    add(Field::new("leds_brightness", "music", "Brightness of the LEDs (%)", "Luminosità dei LED (%)", int(5, 100)).def("100").when("leds_music", music_on));
+    add(Field::new("leds_tune", "music", "Color correction of each device", "Correzione del colore per dispositivo", Text)
+        .when("leds_music", music_on)
+        .help(
+            "LEDs of different makes show the same color differently. Part of the name of the device in OpenRGB: red/green/blue in %, with commas: vengeance: 100/80/100, g502: 100/85/90. A fourth number deepens the colors of LEDs that look washed out (1-4) or makes them lighter (0.4-1): msi: 100/90/100/2.2",
+            "LED di marche diverse rendono lo stesso colore in modo diverso. Una parte del nome del dispositivo in OpenRGB: rosso/verde/blu in %, separati da virgole: vengeance: 100/80/100, g502: 100/85/90. Un quarto numero rende più intensi i colori dei LED che sembrano slavati (1-4) o li schiarisce (0.4-1): msi: 100/90/100/2.2",
+        ));
 
     // ---- pixel game
     add(Field::new("pixel_game", "game", "Pixel game under the clock", "Mini gioco sotto l'orologio", Bool).def("true"));

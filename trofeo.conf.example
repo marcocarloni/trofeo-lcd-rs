@@ -191,6 +191,7 @@ language = en
 # profile_key = ctrl+alt+p    # goes round the profiles (Windows; needs a restart)
 # profile_rules = mygame.exe=gaming, code.exe=work   # by the program in the foreground (Windows);
 #                                                    # goes back 5 seconds after leaving it
+# profile_steam_games = gaming                       # every game installed by Steam, new ones included
 
 # Alerts: a pulsing border and a bar with the value when a reading stays over its limit.
 # Every limit is 0 = off by default.
@@ -201,6 +202,7 @@ language = en
 # alert_ram = 95             # percent of memory used
 # alert_delay = 3            # seconds over the limit before it shows (a short spike is ignored)
 # alert_color = 255,40,40
+# leds_hot = 255,0,0         # the LEDs of the PC over alert_cpu_temp / alert_gpu_temp (OpenRGB with its SDK server on)
 
 # --- DeepCool ----------------------------------------------------------------
 # false = the program does NOT touch the case's DeepCool display (stays off).
@@ -278,6 +280,8 @@ language = en
 # gaming_details = session, total, resolution   # session | total | resolution | memory | store
 # gaming_cover = true           # the cover (Steam games), where the design has room for it
 # gaming_clock = true
+# gaming_music = false          # title and artist of the song while music plays (neon design)
+# leds_gaming = #DC2BFF, #00D0FF # the LEDs of the PC with this screen (OpenRGB with its SDK server on)
 # gaming_palette = default      # default = the design's colors, or any preset of dash_palette (pastel, neon, sunset, ...)
 # gaming_colors = #FF2BD6, #00E5FF   # your own colors instead
 # gaming_font = auto            # auto | smooth | pixel
@@ -484,11 +488,18 @@ language = en
 # The new designs use music_bg, music_progress and music_stats below like the card does.
 # music_layout = classic
 # music_clock = true           # new designs: the clock in a corner
+# music_clock_size = 100       # new designs: 50-300 % of the size of the design
+# music_times_size = 100       # new designs: 50-300 %, the times under the progress bar
 # music_album = true           # new designs: the album name under the artist
 # music_glow = 50              # new designs: 0-100, glow around the cover and the title
 # music_colors = #FF2BD6, #00E5FF   # new designs: your colors instead of those of the cover
 # music_font = auto            # auto | smooth | pixel
 # music_text_color = #FFFFFF   # new designs: the color of the text
+# music_text_plain = false     # new designs: true = all the text in that color, not tinted or dimmed
+# music_apps = spotify, vlc    # only these programs open the music screen (part of the name; empty = any)
+# leds_music = false           # true = the LEDs of the PC in the color of the cover (OpenRGB with its SDK server on)
+# leds_brightness = 100        # 5-100: how bright those LEDs are
+# leds_tune = vengeance: 100/80/100, g502: 100/85/90   # red/green/blue in % of a device, to match the others
 # Background behind the card:
 #   gradient = the cover's dominant color fading to near-black (default, Spotify-like)
 #   blur     = the cover itself, blurred      color = one flat color from the cover
@@ -529,6 +540,7 @@ language = en
 #   globe = a slowly turning sphere of nodes and lines
 # effect_level = 50            # aquarium and sea: how high the water reaches; veil: how many specks; network / globe: how many nodes (0-100)
 # effect_level_source = none   # aquarium / sea: none | cpu | gpu | ram - the water level follows that load
+# effect_level_min = 5         # with effect_level_source: the water level with no load (0-100); a full load fills the panel
 # effect_reactive = false      # aquarium / sea / ink / veil: the music moves them (taller waves, more ink, wider bands); frame rate rises to 15
 # effect_flip = false          # aquarium upside down: the water hangs from the top of the panel
 # effect_theme = dark          # dark | light: matrix / rain / aquarium / network / globe on a white background

@@ -30,6 +30,7 @@ mod gpu_amd;
 mod media;
 mod music_screen;
 mod netdisk;
+mod leds;
 mod openrgb_sync;
 mod pawnio;
 mod effect;
@@ -224,6 +225,8 @@ struct Config {
     profile_key: Option<(u32, u32, String)>,
     /// `profile_rules`: program -> profile (empty = none).
     profile_rules: Vec<(String, String)>,
+    /// `profile_steam_games`: the profile for the games of Steam that no rule names.
+    profile_steam_games: Option<String>,
     /// The profile that was laid over the configuration file (None = none).
     active_profile: Option<String>,
     /// `landscape` (default) or `portrait` (screen mounted upright) —
@@ -799,6 +802,7 @@ fn parse_args() -> anyhow::Result<Config> {
         }
     };
     let profile_rules = trofeo_lcd::profiles::parse_rules(file.get("profile_rules").unwrap_or("")).map_err(|e| anyhow::anyhow!(e))?;
+    let profile_steam_games = trofeo_lcd::profiles::parse_steam_games(file.get("profile_steam_games").unwrap_or("")).map_err(|e| anyhow::anyhow!(e))?;
     // Peak amplitude (0.0-1.0) below which audio is considered "silent" (EQ
     // bars stay down, FPS drops to idle). Loopback capture reflects the
     // system/app volume, so a quiet listening level can dip under the
@@ -975,6 +979,7 @@ fn parse_args() -> anyhow::Result<Config> {
         screenshot_key,
         profile_key,
         profile_rules,
+        profile_steam_games,
         active_profile: file.profile.clone(),
         orientation,
         panel,
@@ -1020,9 +1025,10 @@ const OVERRIDE_KEYS: &[&str] = &[
     "music_screen", "music_blur", "music_progress", "music_bg", "music_bg_brightness",
     "music_bg_blur", "music_bg_fit", "music_bg_color", "music_stats", "music_spectrum_color",
     "music_layout", "music_colors", "music_font", "music_text_color", "music_clock", "music_album", "music_glow",
+    "music_clock_size", "music_times_size", "music_text_plain", "music_apps", "leds_music", "leds_brightness", "leds_tune", "leds_gaming", "leds_hot",
     "pixel_game", "pixel_game_hero", "pixel_game_height", "pixel_game_hud",
     "background_effect", "effect_palette", "effect_colors", "effect_palette_interval",
-    "effect_speed", "effect_scale", "effect_brightness", "effect_fps", "effect_level", "effect_theme", "effect_flip", "effect_level_source", "effect_reactive",
+    "effect_speed", "effect_scale", "effect_brightness", "effect_fps", "effect_level", "effect_theme", "effect_flip", "effect_level_source", "effect_level_min", "effect_reactive",
     "panel", "panel_size", "font", "font_weight",
 ];
 
@@ -1398,6 +1404,16 @@ fn parse_ui_options(file: &ConfigFile) -> anyhow::Result<UiOptions> {
             Some(v) => anyhow::bail!("spectrum_rainbow_speed: must be between 0 and 360 (got {v})"),
         },
         music_screen: file.get_bool("music_screen").map_err(|e| anyhow::anyhow!(e))?.unwrap_or(false),
+        music_apps: media::parse_music_apps(file.get("music_apps").unwrap_or("")),
+        leds_music: file.get_bool("leds_music").map_err(|e| anyhow::anyhow!(e))?.unwrap_or(false),
+        leds_brightness: match file.get_u32("leds_brightness").map_err(|e| anyhow::anyhow!(e))? {
+            None => 100,
+            Some(v) if (5..=100).contains(&v) => v,
+            Some(v) => anyhow::bail!("leds_brightness: must be between 5 and 100 (got {v})"),
+        },
+        leds_gaming: file.get("leds_gaming").map_or(Ok(Vec::new()), |v| tiles::parse_rgb_list("leds_gaming", v))?,
+        leds_hot: parse_color_opt(file, "leds_hot")?,
+        leds_tune: leds::parse_tune(file.get("leds_tune").unwrap_or("")).map_err(|e| anyhow::anyhow!(e))?,
         gaming: parse_gaming(file)?,
         music_bg: parse_music_bg(file)?,
         music_stats: parse_music_stats(file)?,
@@ -1553,6 +1569,7 @@ fn parse_effect(file: &ConfigFile) -> anyhow::Result<effect::Settings> {
     e.flip = file.get_bool("effect_flip").map_err(|e| anyhow::anyhow!(e))?.unwrap_or(false);
     e.fps = ranged("effect_fps", e.fps, 1, 30)?;
     e.level = ranged("effect_level", e.level, 0, 100)?;
+    e.level_min = ranged("effect_level_min", e.level_min, 0, 100)?;
     e.palette_interval = ranged("effect_palette_interval", e.palette_interval, 5, 3600)?;
     Ok(e)
 }
@@ -1712,9 +1729,10 @@ impl GamingDetector {
 }
 
 /// The music screen shows while it is enabled, the player reports a track,
-/// sound is actually playing and the PC isn't busy gaming (the game dashboard wins).
-fn music_screen_active(enabled: bool, has_track: bool, gaming: bool, sound_recent: bool) -> bool {
-    enabled && has_track && !gaming && sound_recent
+/// the player is not paused, sound is actually playing (it may come from another program, so it is
+/// not enough) and the PC isn't busy gaming (the game dashboard wins).
+fn music_screen_active(enabled: bool, has_track: bool, playing_recent: bool, gaming: bool, sound_recent: bool) -> bool {
+    enabled && has_track && playing_recent && !gaming && sound_recent
 }
 
 /// `gaming_screen`, `gaming_gpu_percent`, `gaming_delay`, `gaming_hold`.
@@ -2570,6 +2588,14 @@ fn main() -> anyhow::Result<()> {
     let alert_epoch = Instant::now();
     let share_dir: Option<std::path::PathBuf> =
         ConfigFile::find_path(config.config_explicit.as_deref()).and_then(|p| p.parent().map(std::path::Path::to_path_buf));
+    // The LEDs of the PC follow the screen (`leds_*`): the link starts when it is first needed,
+    // or now if a run that was killed left effects of OpenRGB paused.
+    let led_addr = std::net::SocketAddr::from(([127, 0, 0, 1], leds::DEFAULT_PORT));
+    let mut led_cover = leds::LedCover::default();
+    let mut led_link = share_dir
+        .as_deref()
+        .filter(|d| config.lcd_index == 0 && d.join(leds::PAUSED_FILE).exists())
+        .and_then(|d| leds::LedLink::start(led_addr, Some(d)).ok());
     let mut last_share_check = Instant::now();
     let mut layout_marquee = Marquee::new();
     let mut tiles_screen = tiles::TilesScreen::new();
@@ -2622,6 +2648,7 @@ fn main() -> anyhow::Result<()> {
     // for `silence_timeout`), instead of immediately dropping to `idle_fps` if
     // it happens to be silent at startup.
     let mut last_sound = Instant::now();
+    let mut last_playing: Option<Instant> = None; // when the player last reported a track that is not paused
 
     // Anti-spam between two consecutive screenshots (ms) — prevents saving
     // dozens of files while the hotkey is held down.
@@ -2633,6 +2660,7 @@ fn main() -> anyhow::Result<()> {
         if trofeo_lcd::shutdown::requested() {
             println!("[{}] Screen {}: closing", trofeo_lcd::screens::stamp(), config.lcd_index);
             drop(lcd);
+            drop(led_link); // gives the LEDs back to OpenRGB
             trofeo_lcd::shutdown::finished();
             return Ok(());
         }
@@ -2731,14 +2759,19 @@ fn main() -> anyhow::Result<()> {
                 }
             }
         }
-        if !config.profile_rules.is_empty() && last_rule_check.elapsed() >= Duration::from_secs(2) {
+        let has_rules = !config.profile_rules.is_empty() || config.profile_steam_games.is_some();
+        if has_rules && last_rule_check.elapsed() >= Duration::from_secs(2) {
             last_rule_check = Instant::now();
-            let matched = foreground::foreground_exe_name().and_then(|e| trofeo_lcd::profiles::rule_match(&config.profile_rules, &e));
+            let matched = foreground::foreground_exe_name().and_then(|e| trofeo_lcd::profiles::rule_match(&config.profile_rules, &e)).or_else(|| {
+                // a program with a rule of its own keeps it
+                let steam = config.profile_steam_games.as_ref()?;
+                foreground::window_info().filter(|w| trofeo_lcd::profiles::is_steam_game(&w.exe.to_string_lossy())).map(|_| steam.clone())
+            });
             let want = rule_state.update(matched, Instant::now());
             if want != trofeo_lcd::profiles::auto() {
                 trofeo_lcd::profiles::set_auto(want);
             }
-        } else if config.profile_rules.is_empty() && trofeo_lcd::profiles::auto().is_some() {
+        } else if !has_rules && trofeo_lcd::profiles::auto().is_some() {
             trofeo_lcd::profiles::set_auto(None); // the rules were taken away
         }
 
@@ -2824,12 +2857,38 @@ fn main() -> anyhow::Result<()> {
         }
         // Music screen: a track is playing (sound + player info) and we're not gaming.
         let track = track_shared.lock().ok().and_then(|g| g.clone());
+        // (a player that gives no timeline does not say whether it is paused: taken as playing)
+        if track.as_ref().is_some_and(|t| t.timeline.is_none_or(|tl| tl.playing)) {
+            last_playing = Some(Instant::now());
+        }
+        let music_playing = track.is_some() && last_playing.is_some_and(|t| t.elapsed() < config.silence_timeout);
         let music_screen_on = music_screen_active(
             opts().music_screen,
-            track.is_some(),
+            track.as_ref().is_some_and(|t| media::is_music_app(&t.app, &opts().music_apps)),
+            music_playing,
             gaming_active,
             last_sound.elapsed() < config.silence_timeout,
         );
+        // The LEDs of the PC: too hot, then the gaming screen, then the cover of the music screen
+        // (the first screen speaks for all).
+        if config.lcd_index == 0 {
+            let cover = track.as_ref().and_then(|t| t.cover.as_ref());
+            let o = opts();
+            let cover = led_cover.color(music_screen_on && o.leds_music, cover, o.leds_brightness);
+            let look: Vec<_> = match o.leds_hot {
+                Some(c) if alert_state.hot() => vec![leds::led_shade(c, 100)],
+                _ if gaming_active && ui_show.dashboard && !o.leds_gaming.is_empty() => {
+                    o.leds_gaming.iter().map(|c| leds::led_shade(*c, o.leds_brightness)).collect()
+                }
+                _ => cover.into_iter().collect(),
+            };
+            if led_link.is_none() && !look.is_empty() {
+                led_link = leds::LedLink::start(led_addr, share_dir.as_deref()).ok();
+            }
+            if let Some(l) = &led_link {
+                l.set(&look, &o.leds_tune);
+            }
+        }
         // One of the new designs of the music screen (`music_layout`), drawn by `tiles/music.rs`.
         let music_style = music_screen_on && opts().music.layout != tiles::music::Layout::Classic;
         // A free layout with a `spectrum` element is drawn while the music plays, too.
@@ -3120,6 +3179,9 @@ fn main() -> anyhow::Result<()> {
             net_kb: latest_net_kb,
             disk_mb: latest_disk_mb,
             now_playing: now_playing_title.clone(),
+            track: track.as_ref().map(|t| (t.title.clone(), t.artist.clone())),
+            cover: track.as_ref().and_then(|t| t.cover.clone()),
+            track_playing: music_playing,
             weather: latest_weather.clone(),
             ticker: latest_ticker.clone(),
         });
@@ -3499,6 +3561,9 @@ fn preview_data() -> (layouts::WidgetData, gpu_amd::GpuAmdData, weather::Weather
         net_kb: (850.0, 120.0),
         disk_mb: (14.0, 3.0),
         now_playing: Some("Artist - Song title".to_string()),
+        track: Some(("Song title".to_string(), "Artist".to_string())),
+        cover: Some(sample_cover()),
+        track_playing: true,
         weather: Some(weather.clone()),
         ticker: vec!["Sample headline: this is how the ticker looks".into(), "Second headline of the preview".into()],
     };
@@ -3684,6 +3749,7 @@ fn render_preview(config: &Config, req: &PreviewReq) -> anyhow::Result<Framebuff
             album: "Album".into(),
             cover: Some(sample_cover()),
             timeline: Some(media::Timeline { position_ms: 83_000, duration_ms: 215_000, playing: true, sampled_at: Instant::now() }),
+            app: String::new(),
         };
         tiles::music::MusicScreen::new().draw(&mut fb, area, &track, &bars, peaks.peaks(), &stats, &o, Some(req.secs));
     }
@@ -3734,6 +3800,7 @@ fn render_preview(config: &Config, req: &PreviewReq) -> anyhow::Result<Framebuff
                 playing: true,
                 sampled_at: Instant::now(),
             }),
+            app: String::new(),
         };
         music.draw(target, &track, &bars, peaks.peaks(), &o);
     } else if is_idle {
@@ -4048,6 +4115,16 @@ struct UiOptions {
     /// While a track plays, replace the whole screen with the now-playing card
     /// (cover, artist/title, progress, spectrum) — see `music_screen.rs`.
     music_screen: bool,
+    /// The programs whose tracks open the music screen (`music_apps`; empty = any).
+    music_apps: Vec<String>,
+    /// While the music screen is shown, the LEDs of the PC take the color of the cover — see `leds.rs`.
+    leds_music: bool,
+    leds_brightness: u32,
+    leds_tune: Vec<leds::Tune>,
+    /// With the gaming screen, the LEDs have these colors (empty = off).
+    leds_gaming: Vec<(u8, u8, u8)>,
+    /// Over `alert_cpu_temp` / `alert_gpu_temp`, the LEDs have this color.
+    leds_hot: Option<(u8, u8, u8)>,
     /// When the automatic gaming screen takes over (`gaming_*`).
     gaming: GamingSettings,
     /// Music screen background: mode (gradient / blur / color / solid / none),
@@ -4143,6 +4220,12 @@ impl Default for UiOptions {
             spectrum_palette_interval: 20,
             spectrum_rainbow_speed: 30,
             music_screen: false,
+            music_apps: Vec::new(),
+            leds_music: false,
+            leds_brightness: 100,
+            leds_tune: Vec::new(),
+            leds_gaming: Vec::new(),
+            leds_hot: None,
             gaming: GamingSettings::default(),
             music_bg: music_screen::Bg::default(),
             music_stats: Vec::new(),
@@ -4172,6 +4255,7 @@ static UI_OPTS: std::sync::RwLock<Option<UiOptions>> = std::sync::RwLock::new(No
 
 fn set_ui_options(o: UiOptions) {
     trofeo_lcd::set_text_style(o.font, o.font_weight);
+    media::follow_music_apps(&o.music_apps);
     if let Ok(mut g) = UI_OPTS.write() {
         *g = Some(o);
     }
@@ -5351,6 +5435,9 @@ mod layout_tests {
             gpu_pct: Some(83.0), gpu_temp: Some(71), gpu_hotspot: None, gpu_power: Some(245), fps: Some(144),
             used_mb: 18200, total_mb: 32768, net_kb: (2300.0, 120.0), disk_mb: (35.2, 1.4),
             now_playing: Some("Artist - A very long song title".into()),
+            track: None,
+            cover: None,
+            track_playing: false,
             weather: Some(weather::WeatherSnapshot {
                 temp_c: 21.0, humidity: Some(55), code: 61,
                 icon: weather_icon::WeatherIcon::Rain, city: Some("Milano".into()), forecast: sample_forecast(),
@@ -5423,6 +5510,9 @@ mod layout_tests {
             gpu_pct: Some(83.0), gpu_temp: Some(71), gpu_hotspot: None, gpu_power: Some(245), fps: Some(144),
             used_mb: 18200, total_mb: 32768, net_kb: (2300.0, 120.0), disk_mb: (35.2, 1.4),
             now_playing: Some("Artist - A very long song title that has to scroll across the panel".into()),
+            track: None,
+            cover: None,
+            track_playing: false,
             weather: Some(weather::WeatherSnapshot {
                 temp_c: 21.0,
                 humidity: Some(55),
@@ -5467,6 +5557,9 @@ mod layout_tests {
             gpu_pct: Some(76.0), gpu_temp: Some(68), gpu_hotspot: None, gpu_power: Some(210), fps: Some(120),
             used_mb: 16500, total_mb: 32768, net_kb: (1800.0, 95.0), disk_mb: (22.4, 3.1),
             now_playing: Some("Daft Punk - Harder, Better, Faster, Stronger".into()),
+            track: None,
+            cover: None,
+            track_playing: false,
             weather: Some(weather::WeatherSnapshot {
                 temp_c: 19.0,
                 humidity: Some(58),
@@ -5515,6 +5608,9 @@ mod layout_tests {
             gpu_pct: Some(83.0), gpu_temp: Some(71), gpu_hotspot: None, gpu_power: Some(245), fps: Some(144),
             used_mb: 18200, total_mb: 32768, net_kb: (2300.0, 120.0), disk_mb: (35.2, 1.4),
             now_playing: None,
+            track: None,
+            cover: None,
+            track_playing: false,
             weather: None,
             ticker: Vec::new(),
         };
@@ -5710,12 +5806,34 @@ mod layout_tests {
     }
 
     #[test]
+    fn the_neon_game_screen_shows_the_song_only_when_asked_and_while_it_plays() {
+        let (wd, _, _) = preview_data();
+        let info = game_info::GameInfo::sample();
+        let o = UiOptions::default();
+        let effect = effect::Settings::default();
+        let env = tiles::Env { fps: 10.0, ffmpeg: None, effect: &effect, secs: Some(1.0) };
+        for (w, h) in [(1920u32, 462u32), (462, 1920)] {
+            let draw = |music: bool, playing: bool| {
+                let s = tiles::game::Settings { layout: tiles::game::Layout::Neon, music, clock: false, ..Default::default() };
+                let mut fb = Framebuffer::new(trofeo_lcd::Resolution::new(w, h));
+                let wd = layouts::WidgetData { track_playing: playing, ..wd.clone() };
+                tiles::game::GameScreen::new().draw(&mut fb, (0, 0, w, h), &wd, Some(&info), "", ColorMode::Default, &s, &o.tiles, &env);
+                fb.as_bytes().to_vec()
+            };
+            let plain = draw(false, true);
+            assert!(draw(true, true) != plain, "{w}x{h}: the song is there");
+            assert!(draw(true, false) == plain, "{w}x{h}: paused, the screen is as without the option");
+        }
+    }
+
+    #[test]
     fn music_screen_only_shows_for_a_playing_track_when_enabled_and_not_gaming() {
-        assert!(music_screen_active(true, true, false, true));
-        assert!(!music_screen_active(false, true, false, true)); // option off
-        assert!(!music_screen_active(true, false, false, true)); // player reports nothing
-        assert!(!music_screen_active(true, true, true, true)); // gaming dashboard wins
-        assert!(!music_screen_active(true, true, false, false)); // silence / paused
+        assert!(music_screen_active(true, true, true, false, true));
+        assert!(!music_screen_active(false, true, true, false, true)); // option off
+        assert!(!music_screen_active(true, false, true, false, true)); // player reports nothing
+        assert!(!music_screen_active(true, true, true, true, true)); // gaming dashboard wins
+        assert!(!music_screen_active(true, true, true, false, false)); // silence
+        assert!(!music_screen_active(true, true, false, false, true)); // paused, the sound is of a game
     }
 
     #[test]
@@ -5952,6 +6070,8 @@ mod layout_tests {
         assert_eq!(q.palettes, vec![effect::Palette::parse("lagoon").unwrap()]);
         assert_eq!(e("background_effect = inchiostro\n").unwrap().style, Some(effect::Style::Ink));
         assert!(e("effect_level_source = disk\n").is_err());
+        assert_eq!((q.level_min, e("effect_level_min = 50\n").unwrap().level_min), (5, 50));
+        assert!(e("effect_level_min = 101\n").is_err() && is_override_key("effect_level_min"));
         assert!(e("background_effect = aquarium\neffect_flip = true\n").unwrap().flip);
         assert!(!e("background_effect = aquarium\n").unwrap().flip);
         assert!(e("effect_flip = maybe\n").is_err());

@@ -337,7 +337,7 @@ fn get(fb: &Framebuffer, x: u32, y: u32) -> Rgb {
 
 /// How much of pixel (x, y) of a `size` x `size` square with corner radius `r`
 /// is inside the rounded shape (0-1, anti-aliased at the corners).
-fn corner_coverage(x: u32, y: u32, size: u32, r: f32) -> f32 {
+pub(crate) fn corner_coverage(x: u32, y: u32, size: u32, r: f32) -> f32 {
     let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
     let s = size as f32;
     let cx = if fx < r { r } else if fx > s - r { s - r } else { return 1.0 };
@@ -803,7 +803,7 @@ mod tests {
     }
 
     fn track(title: &str, artist: &str, cover: Option<Arc<CoverArt>>, tl: Option<Timeline>) -> TrackInfo {
-        TrackInfo { title: title.into(), artist: artist.into(), album: "Some Album".into(), cover, timeline: tl }
+        TrackInfo { title: title.into(), artist: artist.into(), album: "Some Album".into(), cover, timeline: tl, app: String::new() }
     }
 
     fn timeline(pos: u64, dur: u64) -> Timeline {

@@ -199,9 +199,31 @@ pub fn parse_rules(s: &str) -> Result<Vec<(String, String)>, String> {
 }
 
 /// The profile a rule gives to the program `exe` (a path or a file name; case does not matter).
+/// The `.exe` may be missing on either side: `foreground_exe_name` gives the name without it.
 pub fn rule_match(rules: &[(String, String)], exe: &str) -> Option<String> {
     let file = exe.rsplit(['/', '\\']).next().unwrap_or(exe).to_ascii_lowercase();
-    rules.iter().find(|(e, _)| *e == file).map(|(_, n)| n.clone())
+    let file = file.strip_suffix(".exe").unwrap_or(&file);
+    rules.iter().find(|(e, _)| e.strip_suffix(".exe").unwrap_or(e) == file).map(|(_, n)| n.clone())
+}
+
+/// `profile_steam_games = gaming`: the profile for every game of a Steam library (empty or `none`: none).
+pub fn parse_steam_games(s: &str) -> Result<Option<String>, String> {
+    let name = s.trim().to_ascii_lowercase();
+    if name.is_empty() || name == "none" {
+        return Ok(None);
+    }
+    valid_name(&name).map_err(|e| format!("profile_steam_games: '{name}': {e}"))?;
+    Ok(Some(name))
+}
+
+/// Whether the program `exe` (a full path) is a game installed by Steam, in any of its libraries:
+/// it goes by the folder, so a game just installed counts at once. The tools Steam installs in the
+/// same place are not games.
+pub fn is_steam_game(exe: &str) -> bool {
+    const TOOLS: [&str; 5] = ["steamworks shared", "steamvr", "steam controller configs", "proton", "steamlinuxruntime"];
+    let path = exe.replace('\\', "/").to_ascii_lowercase();
+    let Some((_, rest)) = path.split_once("/steamapps/common/") else { return false };
+    rest.split_once('/').is_some_and(|(folder, _)| !TOOLS.iter().any(|t| folder.starts_with(t)))
 }
 
 /// What to do with the rules: the state of "which profile do the rules want now".
@@ -326,10 +348,25 @@ mod tests {
         assert_eq!(rule_match(&r, r"C:\Games\MYGAME.EXE").as_deref(), Some("gaming"));
         assert_eq!(rule_match(&r, "/usr/bin/code.exe").as_deref(), Some("work"));
         assert_eq!(rule_match(&r, "notepad.exe"), None);
+        assert_eq!(rule_match(&r, "MyGame").as_deref(), Some("gaming"), "the name in the foreground has no .exe");
+        assert_eq!(rule_match(&parse_rules("mygame=gaming").unwrap(), "MyGame.exe").as_deref(), Some("gaming"));
         assert!(parse_rules("").unwrap().is_empty());
         for bad in ["mygame.exe", "=gaming", "a.exe=Bad Name", "a.exe=none"] {
             assert!(parse_rules(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn a_steam_game_is_known_by_its_folder_and_the_tools_are_not_games() {
+        for game in [r"C:\Program Files (x86)\Steam\steamapps\common\Balatro\Balatro.exe", "E:/SteamLibrary/SteamApps/common/Tiny Orchard/bin/x64/game.exe"] {
+            assert!(is_steam_game(game), "{game}");
+        }
+        for other in [r"C:\Program Files (x86)\Steam\steam.exe", r"D:\Steam\steamapps\common\SteamVR\bin\vrmonitor.exe", r"C:\Games\Balatro\Balatro.exe", "balatro", ""] {
+            assert!(!is_steam_game(other), "{other}");
+        }
+        assert_eq!(parse_steam_games(" Gaming ").unwrap().as_deref(), Some("gaming"));
+        assert_eq!((parse_steam_games("").unwrap(), parse_steam_games("none").unwrap()), (None, None));
+        assert!(parse_steam_games("Bad Name").is_err());
     }
 
     #[test]
