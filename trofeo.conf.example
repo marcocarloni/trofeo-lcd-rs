@@ -488,11 +488,16 @@ language = en
 # The new designs use music_bg, music_progress and music_stats below like the card does.
 # music_layout = classic
 # music_clock = true           # new designs: the clock in a corner
+# music_label = true           # new designs: "now playing" above the title
 # music_clock_size = 100       # new designs: 50-300 % of the size of the design
 # music_times_size = 100       # new designs: 50-300 %, the times under the progress bar
 # music_album = true           # new designs: the album name under the artist
+# music_album_beside = false   # new designs: true = the album on the line of the artist, both larger
+# music_title_bold = false     # new designs: true = thicker letters for the title
+# music_title_tint = false     # new designs: true = the title in the color of the bars
 # music_glow = 50              # new designs: 0-100, glow around the cover and the title
 # music_colors = #FF2BD6, #00E5FF   # new designs: your colors instead of those of the cover
+# music_cover_colors = false   # new designs: true = the color of the cover, fading to white, in every design
 # music_font = auto            # auto | smooth | pixel
 # music_text_color = #FFFFFF   # new designs: the color of the text
 # music_text_plain = false     # new designs: true = all the text in that color, not tinted or dimmed

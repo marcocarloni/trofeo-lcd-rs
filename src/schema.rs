@@ -1083,6 +1083,10 @@ pub fn fields() -> Vec<Field> {
         .def("true")
         .when("music_screen", music_on)
         .help("In the new designs (not classic)", "Nei nuovi design (non classic)"));
+    add(Field::new("music_label", "music", "\"Now playing\" above the title", "\"In riproduzione\" sopra il titolo", Bool)
+        .def("true")
+        .when("music_screen", music_on)
+        .help("In the new designs (not classic)", "Nei nuovi design (non classic)"));
     add(Field::new("music_clock_size", "music", "Size of the clock (%)", "Dimensione dell'orologio (%)", int(50, 300))
         .def("100")
         .when("music_screen", music_on)
@@ -1095,6 +1099,18 @@ pub fn fields() -> Vec<Field> {
         .def("true")
         .when("music_screen", music_on)
         .help("Under the artist, in the new designs", "Sotto l'artista, nei nuovi design"));
+    add(Field::new("music_album_beside", "music", "Album beside the artist", "Album accanto all'artista", Bool)
+        .def("false")
+        .when("music_screen", music_on)
+        .help("On the same line, both larger (new designs, where there is room)", "Sulla stessa riga, tutti e due più grandi (nuovi design, dove c'è spazio)"));
+    add(Field::new("music_title_bold", "music", "Title in bold", "Titolo in grassetto", Bool)
+        .def("false")
+        .when("music_screen", music_on)
+        .help("In the new designs (not classic), with the smooth font", "Nei nuovi design (non classic), con il font liscio"));
+    add(Field::new("music_title_tint", "music", "Title in color", "Titolo colorato", Bool)
+        .def("false")
+        .when("music_screen", music_on)
+        .help("In the color of the bars (that of the cover, with the colors of the cover), light enough to read", "Nel colore delle barre (quello della copertina, con i colori della copertina), abbastanza chiaro da leggersi"));
     add(Field::new("music_glow", "music", "Glow around the cover and the title (%)", "Alone attorno a copertina e titolo (%)", int(0, 100))
         .def("50")
         .when("music_screen", music_on));
@@ -1104,6 +1120,10 @@ pub fn fields() -> Vec<Field> {
             "Used by the new designs instead of the colors taken from the cover (equalizer, vu and cassette have colors of their own)",
             "Usati dai nuovi design al posto dei colori ricavati dalla copertina (equalizer, vu e cassette hanno colori propri)",
         ));
+    add(Field::new("music_cover_colors", "music", "Colors of the cover", "Colori della copertina", Bool)
+        .def("false")
+        .when("music_screen", music_on)
+        .help("Every new design, the cassette too, takes the color of the cover, fading to white; the own colors are not used", "Tutti i nuovi design, anche la cassetta, prendono il colore della copertina che sfuma nel bianco; i colori propri non si usano"));
     add(Field::new("music_font", "music", "Font", "Font", Choice(&["auto", "smooth", "pixel"])).def("auto").when("music_screen", music_on));
     add(Field::new("music_text_color", "music", "Text color", "Colore del testo", Color).when("music_screen", music_on).help("Empty = white", "Vuoto = bianco"));
     add(Field::new("music_text_plain", "music", "All the text in one color", "Tutto il testo di un colore", Bool)

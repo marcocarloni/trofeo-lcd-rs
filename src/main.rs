@@ -1024,7 +1024,7 @@ const OVERRIDE_KEYS: &[&str] = &[
     "spectrum_palette_interval", "spectrum_gradient", "spectrum_rainbow_speed",
     "music_screen", "music_blur", "music_progress", "music_bg", "music_bg_brightness",
     "music_bg_blur", "music_bg_fit", "music_bg_color", "music_stats", "music_spectrum_color",
-    "music_layout", "music_colors", "music_font", "music_text_color", "music_clock", "music_album", "music_glow",
+    "music_layout", "music_colors", "music_cover_colors", "music_font", "music_text_color", "music_clock", "music_label", "music_album", "music_album_beside", "music_title_bold", "music_title_tint", "music_glow",
     "music_clock_size", "music_times_size", "music_text_plain", "music_apps", "leds_music", "leds_brightness", "leds_tune", "leds_gaming", "leds_hot",
     "pixel_game", "pixel_game_hero", "pixel_game_height", "pixel_game_hud",
     "background_effect", "effect_palette", "effect_colors", "effect_palette_interval",

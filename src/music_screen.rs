@@ -517,10 +517,15 @@ fn build_cache(w: u32, h: u32, cover: &Option<Arc<CoverArt>>, bg: Bg) -> Cache {
 
 /// Only the background of the screen (no cover, no glow), for the designs of `tiles/music.rs`:
 /// the accent of the cover and, unless the mode is `none` / `effect` (painted live), the picture.
-pub(crate) fn background(w: u32, h: u32, cover: &Option<Arc<CoverArt>>, bg: Bg) -> (Rgb, Option<Framebuffer>) {
+/// `whole` = the accent of the whole cover, the one the LEDs have; in the reduced cover small
+/// spots of color get lost among the black and white around them.
+pub(crate) fn background(w: u32, h: u32, cover: &Option<Arc<CoverArt>>, bg: Bg, whole: bool) -> (Rgb, Option<Framebuffer>) {
     let source: Option<RgbImage> = cover.as_ref().and_then(|c| RgbImage::from_raw(c.width, c.height, c.rgb.clone()));
-    let tiny: Option<RgbImage> = source.as_ref().map(|img| imageops::resize(img, 24, 24, FilterType::Triangle));
-    let accent = tiny.as_ref().map(|t| accent_from_rgb(t.as_raw())).unwrap_or(DEFAULT_ACCENT);
+    let accent = match &source {
+        Some(img) if whole => accent_from_rgb(img.as_raw()),
+        Some(img) => accent_from_rgb(imageops::resize(img, 24, 24, FilterType::Triangle).as_raw()),
+        None => DEFAULT_ACCENT,
+    };
     if bg.mode == BgMode::None || bg.mode == BgMode::Effect {
         return (accent, None);
     }
@@ -873,6 +878,19 @@ mod tests {
         let a = accent_from_rgb(&px);
         let (h, s, _) = spectrum::rgb_to_hsv(a);
         assert!(s > 0.5 && (h < 15.0 || h > 345.0), "{a:?}");
+    }
+
+    #[test]
+    fn the_whole_cover_keeps_the_color_of_small_spots() {
+        // black and white with fine red spots, as a drawing in ink
+        let spots = [[10u8, 10, 12], [240, 240, 240], [12, 10, 10], [190, 40, 35], [20, 20, 24]];
+        let rgb: Vec<u8> = (0..240 * 240).flat_map(|i| spots[(i % 240 + i / 240 * 2) % 5]).collect();
+        let cover = Some(Arc::new(CoverArt { width: 240, height: 240, rgb: rgb.clone() }));
+        let bg = Bg { mode: BgMode::None, ..Bg::default() };
+        let (whole, reduced) = (background(8, 8, &cover, bg, true).0, background(8, 8, &cover, bg, false).0);
+        assert_eq!(whole, accent_from_rgb(&rgb)); // the color of the LEDs
+        let s = |c: Rgb| spectrum::rgb_to_hsv(c).1;
+        assert!(whole.0 > 220 && s(whole) >= 0.55 && s(reduced) < s(whole), "{whole:?} {reduced:?}");
     }
 
     #[test]

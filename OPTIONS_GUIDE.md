@@ -558,11 +558,16 @@ spectrum_rainbow_speed = 10
 | `music_screen` | `--music-screen` | `true`/`false` | `false` |
 | `music_layout` | `--music-layout` | `classic` / `vinyl` / `poster` / `minimal` / `radial` / `equalizer` / `wave` / `cassette` / `vu` | `classic` |
 | `music_clock` | `--music-clock` | `true`/`false` (new designs) | `true` |
+| `music_label` | `--music-label` | `true`/`false`: "now playing" above the title (new designs) | `true` |
 | `music_clock_size` | `--music-clock-size` | `50`-`300` % of the size of the design (new designs) | `100` |
 | `music_times_size` | `--music-times-size` | `50`-`300` %: the times under the progress bar (new designs) | `100` |
 | `music_album` | `--music-album` | `true`/`false` (new designs) | `true` |
+| `music_album_beside` | `--music-album-beside` | `true`/`false`: the album on the line of the artist, both larger (new designs, where there is room) | `false` |
+| `music_title_bold` | `--music-title-bold` | `true`/`false`: thicker letters for the title (new designs, smooth font) | `false` |
+| `music_title_tint` | `--music-title-tint` | `true`/`false`: the title in the first color of the design, or of the cover with `music_cover_colors` (new designs) | `false` |
 | `music_glow` | `--music-glow` | `0`-`100` (new designs) | `50` |
 | `music_colors` | `--music-colors` | one or more colors (new designs) | from the cover |
+| `music_cover_colors` | `--music-cover-colors` | `true`/`false`: every new design takes the color of the cover, fading to white, instead of `music_colors` or its own | `false` |
 | `music_font` | `--music-font` | `auto` / `smooth` / `pixel` | `auto` |
 | `music_text_color` | `--music-text-color` | color | white |
 | `music_text_plain` | `--music-text-plain` | `true`/`false`: all the text in that color, not tinted or dimmed (new designs) | `false` |

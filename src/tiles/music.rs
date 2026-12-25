@@ -86,12 +86,22 @@ pub struct Settings {
     pub layout: Layout,
     /// `None` = the colours of the design (taken from the cover, or its own).
     pub colors: Option<Vec<Rgb>>,
+    /// The color of the cover, up to white, in every design (wins over `colors`).
+    pub cover_colors: bool,
     pub font: Option<FontStyle>,
     pub text: Option<Rgb>,
     /// The clock in a corner.
     pub clock: bool,
+    /// "NOW PLAYING" above the title.
+    pub label: bool,
     /// The album name under the artist.
     pub album: bool,
+    /// The album on the line of the artist, both larger.
+    pub album_beside: bool,
+    /// The title in the first color of the design.
+    pub title_tint: bool,
+    /// Thicker letters for the title.
+    pub title_bold: bool,
     /// 0-100: strength of the glow around the cover and the big text.
     pub glow: u32,
     /// Size of the clock, in % of the one of the design.
@@ -104,7 +114,7 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { layout: Layout::Classic, colors: None, font: None, text: None, clock: true, album: true, glow: 50, clock_size: 100, times_size: 100, plain: false }
+        Settings { layout: Layout::Classic, colors: None, cover_colors: false, font: None, text: None, clock: true, label: true, album: true, album_beside: false, title_tint: false, title_bold: false, glow: 50, clock_size: 100, times_size: 100, plain: false }
     }
 }
 
@@ -120,6 +130,9 @@ pub fn parse(file: &ConfigFile) -> anyhow::Result<Settings> {
         }
         s.colors = Some(list);
     }
+    if let Some(v) = file.get_bool("music_cover_colors").map_err(|e| anyhow::anyhow!(e))? {
+        s.cover_colors = v;
+    }
     if let Some(v) = file.get("music_font") {
         s.font = match v.trim().to_ascii_lowercase().as_str() {
             "auto" | "design" | "" => None,
@@ -134,8 +147,20 @@ pub fn parse(file: &ConfigFile) -> anyhow::Result<Settings> {
     if let Some(v) = file.get_bool("music_clock").map_err(|e| anyhow::anyhow!(e))? {
         s.clock = v;
     }
+    if let Some(v) = file.get_bool("music_label").map_err(|e| anyhow::anyhow!(e))? {
+        s.label = v;
+    }
     if let Some(v) = file.get_bool("music_album").map_err(|e| anyhow::anyhow!(e))? {
         s.album = v;
+    }
+    if let Some(v) = file.get_bool("music_album_beside").map_err(|e| anyhow::anyhow!(e))? {
+        s.album_beside = v;
+    }
+    if let Some(v) = file.get_bool("music_title_tint").map_err(|e| anyhow::anyhow!(e))? {
+        s.title_tint = v;
+    }
+    if let Some(v) = file.get_bool("music_title_bold").map_err(|e| anyhow::anyhow!(e))? {
+        s.title_bold = v;
     }
     if let Some(v) = file.get_u32("music_glow").map_err(|e| anyhow::anyhow!(e))? {
         if v > 100 {
@@ -160,6 +185,12 @@ pub fn parse(file: &ConfigFile) -> anyhow::Result<Settings> {
 impl Settings {
     /// The accent colours in use (never empty): the user's, or those of the design.
     fn accents(&self, accent: Rgb) -> Vec<Rgb> {
+        if self.cover_colors {
+            // bright enough to stand out from the background, which has the same color
+            let (h, s, v) = crate::spectrum::rgb_to_hsv(accent);
+            let c = crate::spectrum::hsv(h, s, v.max(0.95));
+            return [0.0, 0.85, 0.5, 0.92].map(|t| lerp_rgb(c, (255, 255, 255), t)).to_vec();
+        }
         match &self.colors {
             Some(c) if !c.is_empty() => c.clone(),
             _ => palette(self.layout, accent),
@@ -318,7 +349,7 @@ fn clock(p: &mut Painter, sc: &Scene, right: f32, base: f32, cap: f32) -> f32 {
     // a bigger clock grows down and to the left
     let big = cap * sc.s.clock_size as f32 / 100.0;
     let base = base + big - cap;
-    if big > cap {
+    if big > cap || !sc.s.label {
         sc.big_clock.set(Some((right - p.width(&sc.clock, big, W::Medium), base)));
     }
     txt_r(p, right, base, &sc.clock, big, W::Medium, sc.ink, sc.dim(170))
@@ -326,10 +357,18 @@ fn clock(p: &mut Painter, sc: &Scene, right: f32, base: f32, cap: f32) -> f32 {
 
 /// "NOW PLAYING" with an accent tick in front. Returns the x where it stopped.
 fn label(p: &mut Painter, sc: &Scene, x: f32, base: f32, cap: f32) -> f32 {
+    if !sc.s.label {
+        return x;
+    }
     let c = sc.c(0);
     p.layer.fill_rrect_solid((x.round(), (base - cap).round(), 4.0, cap.round()), 1.0, c, 255);
     let t = crate::i18n::t().now_playing.to_uppercase();
     x + 4.0 + cap * 0.7 + txt(p, x + 4.0 + cap * 0.7, base, &t, cap, W::Medium, sc.tint(c), 255)
+}
+
+/// How far under the top the title starts: `gap` with the label above it.
+fn under_label(sc: &Scene, gap: f32) -> f32 {
+    if sc.s.label { gap } else { 0.0 }
 }
 
 /// The progress bar with the times under it. Returns the height it took (0 when it is off).
@@ -353,6 +392,34 @@ fn progress_h(sc: &Scene, cap: f32, thick: f32) -> f32 {
     if sc.frac.is_some() { thick + sc.times_cap(cap) * 2.4 } else { 0.0 }
 }
 
+/// The artist and, after a dot, the album on one line; a line too long for `w` first shrinks, then
+/// the album is cut before the artist. Returns the size of the text.
+#[allow(clippy::too_many_arguments)]
+fn artist_album(p: &mut Painter, sc: &Scene, x: f32, y: f32, w: f32, cap: f32, tint: Rgb, center: bool) -> f32 {
+    let (artist, album) = (sc.artist.as_str(), sc.album.trim());
+    let gap = 1.7; // from one name to the other, in text sizes
+    let wide = |p: &mut Painter, cap: f32| p.width(artist, cap, W::Regular) + p.width(album, cap, W::Regular) + cap * gap;
+    let cap = (cap * (w / wide(p, cap)).min(1.0)).max(cap * 0.7);
+    let base = y + cap;
+    let need = p.width(album, cap, W::Regular).min(w * 0.4);
+    let a = fit_clip(p, artist, cap, w - need - cap * gap, W::Regular);
+    let aw = p.width(&a, cap, W::Regular);
+    let b = fit_clip(p, album, cap, w - aw - cap * gap, W::Regular);
+    let bw = p.width(&b, cap, W::Regular);
+    let x = if center { x + (w - aw - bw - cap * gap) / 2.0 } else { x };
+    txt(p, x, base, &a, cap, W::Regular, tint, 255);
+    p.layer.dot(x + aw + cap * gap / 2.0, base - cap * 0.42, (cap * 0.11).max(1.5), sc.ink, sc.dim(170));
+    txt(p, x + aw + cap * gap, base, &b, cap, W::Regular, sc.ink, sc.dim(190));
+    cap
+}
+
+/// The color, made lighter if it is too dark (a pure blue, for one) for text on a dark background.
+fn readable(c: Rgb) -> Rgb {
+    let luma = |c: Rgb| 0.299 * c.0 as f32 + 0.587 * c.1 as f32 + 0.114 * c.2 as f32;
+    let l = luma(c);
+    if l >= 140.0 { c } else { lerp_rgb(c, (255, 255, 255), (140.0 - l) / (255.0 - l)) }
+}
+
 /// Title, artist and album from `y` down; returns the y under them.
 #[allow(clippy::too_many_arguments)]
 fn title_block(p: &mut Painter, sc: &Scene, x: f32, y: f32, w: f32, title_cap: f32, center: bool, glow: bool) -> f32 {
@@ -367,24 +434,41 @@ fn title_block(p: &mut Painter, sc: &Scene, x: f32, y: f32, w: f32, title_cap: f
         _ => full,
     };
     let (x, w) = room(y);
+    let ink = if sc.s.title_tint { readable(sc.c(0)) } else { sc.ink };
+    // there is no bold font: the letters are drawn again all around, this far (in text sizes)
+    let extra = if sc.s.title_bold && p.font == FontStyle::Smooth { 0.019 } else { 0.0 };
+    let (x, w) = (x + title_cap * extra, w - title_cap * extra * 2.0);
     let tc = p.fit(&sc.title, title_cap, w, W::Medium).max(title_cap * 0.42).min(title_cap);
     y += tc;
     let t = fit_clip(p, &sc.title, tc, w, W::Medium);
     if glow && sc.s.glow > 0 {
         let tw = p.width(&t, tc, W::Medium);
         let tx = if center { x + (w - tw) / 2.0 } else { x };
-        glow_txt(p, tx, y, &t, tc, W::Medium, sc.ink, sc.s.glow / 2);
+        glow_txt(p, tx, y, &t, tc, W::Medium, ink, sc.s.glow / 2);
     } else if center {
-        txt_c(p, x + w / 2.0, y, &t, tc, W::Medium, sc.ink, 255);
+        txt_c(p, x + w / 2.0, y, &t, tc, W::Medium, ink, 255);
     } else {
-        txt(p, x, y, &t, tc, W::Medium, sc.ink, 255);
+        txt(p, x, y, &t, tc, W::Medium, ink, 255);
+    }
+    if extra > 0.0 {
+        let tx = if center { x + (w - p.width(&t, tc, W::Medium)) / 2.0 } else { x };
+        for i in 0..12 {
+            let (s, c) = (i as f32 * std::f32::consts::TAU / 12.0).sin_cos();
+            txt(p, tx + c * tc * extra, y + s * tc * extra, &t, tc, W::Medium, ink, 255);
+        }
     }
     if !sc.artist.is_empty() {
         y += tc * 0.42;
         let (x, w) = room(y);
+        let tint = sc.tint(lerp_rgb(sc.c(0), (255, 255, 255), 0.45));
+        // a narrow place keeps the two lines
+        if sc.s.album_beside && sc.s.album && !sc.album.trim().is_empty() && w > title_cap * 8.0 {
+            let y = y + (title_cap * 0.5 - tc * 0.42).max(0.0); // a small title keeps the distance
+            return y + artist_album(p, sc, x, y, w, (title_cap * 0.57).min(tc * 0.85).max(10.0), tint, center);
+        }
         let ac = (title_cap * 0.5).min(tc * 0.62).max(10.0);
         y += ac;
-        line(p, x, y, &sc.artist, ac, ac * 0.55, w, W::Regular, sc.tint(lerp_rgb(sc.c(0), (255, 255, 255), 0.45)), 255, center);
+        line(p, x, y, &sc.artist, ac, ac * 0.55, w, W::Regular, tint, 255, center);
         if sc.s.album && !sc.album.trim().is_empty() {
             y += ac * 0.55;
             let (x, w) = room(y);
@@ -520,7 +604,7 @@ fn draw_vinyl(p: &mut Painter, sc: &Scene, r: R) {
     let bottom = y + h - pad;
     let pcap = small * 0.95;
     let ph = progress_h(sc, pcap, 7.0);
-    let y1 = title_block(p, sc, tx, ty + small * 2.2, tw, (h * 0.15).clamp(18.0, 80.0), false, true);
+    let y1 = title_block(p, sc, tx, ty + under_label(sc, small * 2.2), tw, (h * 0.15).clamp(18.0, 80.0), false, true);
     let zone = (tx, y1 + pad * 0.7, tw, bottom - ph - y1 - pad * 1.2);
     if zone.3 > 24.0 {
         bars_up(p, sc, zone, ((tw / 10.0) as usize).clamp(12, 64), false);
@@ -550,7 +634,7 @@ fn draw_poster(p: &mut Painter, sc: &Scene, r: R) {
     let bottom = y + h - pad;
     let pcap = small * 0.95;
     let ph = progress_h(sc, pcap, 5.0);
-    let y1 = title_block(p, sc, tx, ty + small * 2.0, tw, (h * 0.21).clamp(20.0, 110.0), false, true);
+    let y1 = title_block(p, sc, tx, ty + under_label(sc, small * 2.0), tw, (h * 0.21).clamp(20.0, 110.0), false, true);
     let zone = (tx, y1 + pad * 0.6, tw, bottom - ph - y1 - pad);
     if zone.3 > 24.0 {
         bars_up(p, sc, zone, ((tw / 9.0) as usize).clamp(16, 96), true);
@@ -622,7 +706,7 @@ fn draw_radial(p: &mut Painter, sc: &Scene, r: R) {
     let small = (h.min(w) * 0.034).clamp(9.0, 17.0);
     label(p, sc, tx, ty + small, small);
     clock(p, sc, tx + tw, ty + small, small * 1.15);
-    let y1 = title_block(p, sc, tx, ty + small * 2.2, tw, (h * 0.17).clamp(18.0, 90.0), false, true);
+    let y1 = title_block(p, sc, tx, ty + under_label(sc, small * 2.2), tw, (h * 0.17).clamp(18.0, 90.0), false, true);
     // the times as one line (the circle is the progress bar)
     if sc.frac.is_some() {
         let c = (small * 1.5).clamp(12.0, 26.0);
@@ -737,7 +821,7 @@ fn draw_wave(p: &mut Painter, sc: &Scene, r: R) {
     let tw = x + w - pad - tx;
     clock(p, sc, tx + tw, y + pad + small * 1.15, small * 1.15);
     label(p, sc, tx, y + pad + small, small);
-    let y1 = title_block(p, sc, tx, y + pad + small * 1.9, tw, (side * 0.4).clamp(16.0, 80.0), false, true);
+    let y1 = title_block(p, sc, tx, y + pad + under_label(sc, small * 1.9), tw, (side * 0.4).clamp(16.0, 80.0), false, true);
     let pcap = small * 0.95;
     if sc.frac.is_some() && y1 + sc.times_cap(pcap) * 3.0 < y + pad + side + pad {
         progress(p, sc, tx, (y + pad + side - progress_h(sc, pcap, 4.0)).max(y1 + pad * 0.4), tw, pcap, 4.0);
@@ -813,13 +897,19 @@ fn draw_cassette(p: &mut Painter, sc: &Scene, r: R) {
     let small = (h.min(w) * 0.034).clamp(9.0, 17.0);
     label(p, sc, px, py + small, small);
     clock(p, sc, px + pw, py + small, small * 1.15);
-    let bottom = y + h - pad;
+    let roomy = !tall && (sc.s.album_beside || !sc.s.label);
     let pcap = small * 0.95;
+    // with the room of a line more, the times stand on the lower edge of the cassette
+    let bottom = y + h - pad + if roomy && sc.frac.is_some() { sc.times_cap(pcap) * 0.7 } else { 0.0 };
     let ph = progress_h(sc, pcap, 6.0);
-    let y1 = title_block(p, sc, px, py + small * 2.2, pw, (h * 0.15).clamp(18.0, 80.0), false, true);
+    let title = if sc.s.label { h * 0.15 } else { h * 0.175 }; // the room of the label
+    let y1 = title_block(p, sc, px, py + under_label(sc, small * 2.2), pw, title.clamp(18.0, 84.0), false, true);
     let zone = (px, y1 + pad * 0.6, pw, bottom - ph - y1 - pad);
     if zone.3 > 24.0 {
-        bars_up(p, sc, (zone.0, zone.1, zone.2, zone.3.min(h * 0.22)), ((pw / 12.0) as usize).clamp(10, 48), false);
+        // and the bars stand on the progress bar
+        let bh = zone.3.min(h * if roomy { 0.26 } else { 0.22 });
+        let by = if roomy { zone.1 + zone.3 - bh } else { zone.1 };
+        bars_up(p, sc, (zone.0, by, zone.2, bh), ((pw / 12.0) as usize).clamp(10, 48), false);
     }
     progress(p, sc, px, bottom - ph, pw, pcap, 6.0);
 }
@@ -892,7 +982,7 @@ fn draw_vu(p: &mut Painter, sc: &Scene, r: R) {
     clock(p, sc, ix + iw, dy + ip + small, small * 1.1);
     let pcap = small * 0.95;
     let ph = progress_h(sc, pcap, 5.0);
-    let y1 = title_block(p, sc, ix, dy + ip + small * 2.2, iw, (dh * 0.17).clamp(14.0, 56.0), false, true);
+    let y1 = title_block(p, sc, ix, dy + ip + under_label(sc, small * 2.2), iw, (dh * 0.17).clamp(14.0, 56.0), false, true);
     let zone = (ix, y1 + ip * 0.6, iw, dy + dh - ip - ph - y1 - ip * 1.2);
     if zone.3 > 18.0 {
         hair(p, (ix, zone.1 - ip * 0.3, iw, 1.0), sc.c(0), 60);
@@ -907,6 +997,8 @@ struct Backdrop {
     size: (u32, u32),
     bg: music_screen::Bg,
     cover: Option<Arc<CoverArt>>,
+    /// The accent is that of the whole cover (`music_cover_colors`).
+    whole: bool,
     accent: Rgb,
     fb: Option<Framebuffer>,
 }
@@ -983,12 +1075,13 @@ impl MusicScreen {
         let (fw, fh) = (fb.width(), fb.height());
         // the background and the accent of the cover
         let stale = match bd {
-            Some(b) => b.size != (fw, fh) || b.bg != o.music_bg || !same_cover(&b.cover, &track.cover),
+            Some(b) => b.size != (fw, fh) || b.bg != o.music_bg || b.whole != o.music.cover_colors || !same_cover(&b.cover, &track.cover),
             None => true,
         };
         if stale {
-            let (accent, img) = music_screen::background(fw, fh, &track.cover, o.music_bg);
-            *bd = Some(Backdrop { size: (fw, fh), bg: o.music_bg, cover: track.cover.clone(), accent, fb: img });
+            let whole = o.music.cover_colors;
+            let (accent, img) = music_screen::background(fw, fh, &track.cover, o.music_bg, whole);
+            *bd = Some(Backdrop { size: (fw, fh), bg: o.music_bg, cover: track.cover.clone(), whole, accent, fb: img });
         }
         let Some(back) = bd.as_ref() else { return };
         match &back.fb {
@@ -1196,6 +1289,10 @@ mod tests {
                 assert!(base != shot(layout, size, &|s| s.clock_size = 300), "{layout:?} {size:?}: clock");
                 shot(layout, size, &|s| (s.clock_size, s.times_size, s.plain) = (300, 300, true));
                 shot(layout, size, &|s| (s.clock_size, s.times_size) = (50, 50));
+                assert!(base != shot(layout, size, &|s| s.title_bold = true), "{layout:?} {size:?}: bold");
+                assert!(base != shot(layout, size, &|s| s.title_tint = true), "{layout:?} {size:?}: tint");
+                let bare = shot(layout, size, &|s| s.label = false);
+                assert!(bare != base || matches!(layout, Layout::Minimal | Layout::Equalizer), "{layout:?} {size:?}: label");
             }
         }
         // the long title of the sample stops before the bigger clock: between the two there is a
@@ -1208,6 +1305,53 @@ mod tests {
         assert!(gap, "the title runs into the clock");
         assert!((1500..1896).any(|x| text(&off, x)), "without the clock the title is long enough to reach it");
     }
+    #[test]
+    fn the_album_can_stay_beside_the_artist() {
+        assert!(!Settings::default().album_beside);
+        assert!(parse(&ConfigFile::parse("music_album_beside = true\n").unwrap()).unwrap().album_beside);
+        assert!(parse(&ConfigFile::parse("music_album_beside = near\n").unwrap()).is_err());
+        assert!(!parse(&ConfigFile::parse("music_label = false\n").unwrap()).unwrap().label);
+        assert!(parse(&ConfigFile::parse("music_title_bold = true\n").unwrap()).unwrap().title_bold);
+        assert!(parse(&ConfigFile::parse("music_title_tint = true\n").unwrap()).unwrap().title_tint);
+        assert_eq!(readable((250, 180, 60)), (250, 180, 60)); // light enough
+        let blue = readable((20, 20, 242));
+        assert!(blue.2 > 242 && blue.0 > 100 && blue.0 < 180, "{blue:?}");
+        let long = "A name that never ends because the band could not agree on a shorter one ".repeat(2);
+        let shot = |layout: Layout, (w, h): (u32, u32), names: (&str, &str), beside: bool| {
+            let mut o = opts(layout);
+            (o.music.album_beside, o.music.glow, o.music.clock) = (beside, 0, false);
+            let still = Some(Timeline { position_ms: 83_000, duration_ms: 215_000, playing: false, sampled_at: std::time::Instant::now() });
+            let t = TrackInfo { title: "Song".into(), artist: names.0.into(), album: names.1.into(), timeline: still, ..track(true) };
+            let mut fb = Framebuffer::new(trofeo_lcd::Resolution { width: w, height: h });
+            MusicScreen::new().draw(&mut fb, (0, 0, w, h), &t, &bars(), &bars(), &Stats::default(), &o, Some(3.0));
+            fb.as_bytes().to_vec()
+        };
+        for names in [("Band", "Album"), ("Band", long.as_str()), (long.as_str(), "Album"), (long.as_str(), long.as_str()), ("Band", " "), ("", "Album")] {
+            for layout in Layout::ALL.into_iter().filter(|l| *l != Layout::Classic) {
+                for size in [(1920u32, 462u32), (462, 1920), (800, 480), (320, 200)] {
+                    shot(layout, size, names, true);
+                }
+            }
+            let px = shot(Layout::Cassette, (1920, 462), names, true);
+            let right = |x: usize| (140..225usize).any(|y| px[(y * 1920 + x) * 3..][..3].iter().all(|v| *v > 200));
+            assert!(!(1890..1920).any(right), "{names:?}: over the edge");
+        }
+        let size = (1920, 462);
+        assert!(shot(Layout::Cassette, size, ("Band", "Album"), true) != shot(Layout::Cassette, size, ("Band", "Album"), false));
+        // without an album the artist stays as it was (the bars below may move)
+        let text = |beside| shot(Layout::Cassette, size, ("Band", ""), beside)[..1920 * 3 * 200].to_vec();
+        assert!(text(true) == text(false));
+    }
+
+    #[test]
+    fn every_design_can_take_the_color_of_the_cover() {
+        let s = parse(&ConfigFile::parse("music_layout = cassette\nmusic_colors = #0000FF\nmusic_cover_colors = true\n").unwrap()).unwrap();
+        let (red, green) = (s.accents((120, 20, 20)), s.accents((20, 120, 20)));
+        assert!(red.len() == 4 && red[0].0 > 230 && red[0].1 < 60 && green[0].1 > 230 && green[0].0 < 60);
+        assert!(red[1].0 > 230 && red[1].1 > 200); // nearly white
+        assert_eq!(Settings { cover_colors: false, ..s }.accents((120, 20, 20)), vec![(0, 0, 255)]);
+    }
+
     #[test]
     fn the_spectrum_is_resampled_both_ways() {
         let v = [0.0, 1.0];
