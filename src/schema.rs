@@ -212,6 +212,8 @@ pub const LAYOUT_NAMES: &[(&str, &str, &str)] = &[
     ("lanes", "Lanes: one lane per device with value, graph and readings (see the Deck, Cards, Orbit and Console section)", "Lanes: una corsia per dispositivo con valore, grafico e letture (vedi la sezione Deck, Cards, Orbit e Console)"),
     ("pillars", "Pillars: a tall capsule per device that fills to its load (see the Deck, Cards, Orbit and Console section)", "Pillars: una capsula alta per dispositivo che si riempie col carico (vedi la sezione Deck, Cards, Orbit e Console)"),
     ("steam", "Steam library as a cover flow (see the Steam cover flow section)", "Libreria Steam a coverflow (vedi la sezione Coverflow Steam)"),
+    ("epic", "Epic Games library as a cover flow (see the Steam cover flow section)", "Libreria Epic Games a coverflow (vedi la sezione Coverflow Steam)"),
+    ("battlenet", "Battle.net library as a cover flow (see the Steam cover flow section)", "Libreria Battle.net a coverflow (vedi la sezione Coverflow Steam)"),
     ("frame", "Digital picture frame (the folder is set in the Digital frame section)", "Cornice digitale (la cartella si sceglie nella sezione Cornice digitale)"),
     ("weather", "Weather, big", "Meteo, grande"),
     ("news", "News headlines, scrolling", "Notizie scorrevoli"),
@@ -493,6 +495,21 @@ pub fn fields() -> Vec<Field> {
             "The profile used while any game installed by Steam is in the foreground, new ones included. The rules above win over it (Windows)",
             "Il profilo usato mentre è in primo piano un gioco installato da Steam, anche quelli nuovi. Le regole qui sopra prevalgono (Windows)",
         ));
+    for (games, folder, en, it, fen, fit, hen, hit) in [
+        (
+            "profile_epic_games", "profile_epic_folder", "Every Epic game", "Tutti i giochi Epic", "Folder of the Epic games", "Cartella dei giochi Epic",
+            "Empty = found by themselves (the Epic Games folders, then what Epic leaves in the folder of each game). Set it if a game is not recognised",
+            "Vuoto = trovati da soli (le cartelle Epic Games, poi quello che Epic lascia nella cartella di ogni gioco). Impostala se un gioco non viene riconosciuto",
+        ),
+        (
+            "profile_battlenet_games", "profile_battlenet_folder", "Every Battle.net game", "Tutti i giochi Battle.net", "Folder of the Battle.net games", "Cartella dei giochi Battle.net",
+            "Empty = found by themselves (by what Battle.net leaves in the folder of each game). Set it if a game is not recognised",
+            "Vuoto = trovati da soli (da quello che Battle.net lascia nella cartella di ogni gioco). Impostala se un gioco non viene riconosciuto",
+        ),
+    ] {
+        add(Field::new(games, "profiles", en, it, Text).help("As for the Steam games", "Come per i giochi Steam"));
+        add(Field::new(folder, "profiles", fen, fit, Folder).help(hen, hit));
+    }
     add(Field::new("language", "screen", "Language of the display", "Lingua del display", Choice(LANGUAGES)).def("en"));
     for (k, en, it) in [
         ("margin", "All sides", "Tutti i lati"),
@@ -623,6 +640,18 @@ pub fn fields() -> Vec<Field> {
         .help("Set it to the refresh rate of your monitor", "Imposta la frequenza del tuo monitor"));
     add(Field::new("gaming_warn_temp", "gaming", "Temperature that turns red (\u{b0}C)", "Temperatura che diventa rossa (\u{b0}C)", int(50, 110)).def("80").group("design"));
     add(Field::new("gaming_glow", "gaming", "Glow around numbers and lines (%)", "Alone attorno a numeri e linee (%)", int(0, 100)).def("60").group("design"));
+    add(Field::new("gaming_flow", "gaming", "Moving colors: seconds per turn", "Colori in movimento: secondi a giro", int(0, 120))
+        .def("0")
+        .group("design")
+        .when("gaming_layout", &["neon"])
+        .help("The colors of the neon design flow into each other; 0 = still", "I colori del design neon scorrono uno nell'altro; 0 = fermi"));
+    add(Field::new("gaming_bright", "gaming", "Bright ground: its color", "Terra chiara: il suo colore", Color)
+        .group("design")
+        .when("gaming_layout", &["neon"])
+        .help(
+            "The ground and the plates of the neon design in this bright color, under a dark sky of the same tint: easier to read in daylight, e.g. #A24BFF. Empty = all dark",
+            "La terra e i riquadri del design neon in questo colore brillante, sotto un cielo scuro della stessa tinta: più leggibile di giorno, per esempio #A24BFF. Vuoto = tutto scuro",
+        ));
     add(Field::new("gaming_info", "gaming", "Show the game", "Mostra il gioco", Bool)
         .def("true")
         .group("game")
@@ -655,6 +684,10 @@ pub fn fields() -> Vec<Field> {
             "Through OpenRGB, with its SDK server on. Several colors flow into each other along the LEDs. Empty = the LEDs stay as they are",
             "Tramite OpenRGB, con il suo server SDK acceso. Più colori sfumano l'uno nell'altro lungo i LED. Vuoto = i LED restano come sono",
         ));
+    add(Field::new("leds_gaming_flow", "gaming", "LEDs of the PC: seconds per turn", "LED del PC: secondi a giro", int(0, 120))
+        .def("0")
+        .group("game")
+        .help("With two or more colors they move along the LEDs, one turn in this time; 0 = still", "Con due o più colori, si muovono lungo i LED e fanno un giro in questo tempo; 0 = fermi"));
     add(Field::new("gaming_palette", "gaming", "Colors from a preset", "Colori da un preset", Choice(DASH_PALETTES))
         .def("default")
         .group("look")
@@ -676,6 +709,25 @@ pub fn fields() -> Vec<Field> {
         .help(
             "Empty = found by itself (the Windows registry, then the usual folders). Set it if Steam is somewhere else",
             "Vuoto = trovata da sola (registro di Windows, poi le cartelle solite). Impostala se Steam è altrove",
+        ));
+    add(Field::new("epic_games", "steam", "Epic: games shown", "Epic: giochi mostrati", Choice(&["installed", "owned"]))
+        .def("installed")
+        .group("library")
+        .help(
+            "For the epic screen, which looks like this one. owned = also the ones that are not installed",
+            "Per la schermata epic, che ha lo stesso aspetto di questa. owned = anche quelli che possiedi ma non hai installato",
+        ));
+    add(Field::new("epic_path", "steam", "Data folder of the Epic launcher", "Cartella dati del launcher Epic", Folder)
+        .group("library")
+        .help(
+            "Empty = found by itself. It is the one with installations.jsonl (%LOCALAPPDATA%\\com.epicgames.eglv2)",
+            "Vuoto = trovata da sola. È quella con installations.jsonl (%LOCALAPPDATA%\\com.epicgames.eglv2)",
+        ));
+    add(Field::new("battlenet_path", "steam", "Data folder of Battle.net", "Cartella dati di Battle.net", Folder)
+        .group("library")
+        .help(
+            "Empty = found by itself. It is the one with product.db (C:\\ProgramData\\Battle.net\\Agent)",
+            "Vuoto = trovata da sola. È quella con product.db (C:\\ProgramData\\Battle.net\\Agent)",
         ));
     add(Field::new("steam_order", "steam", "Order of the games", "Ordine dei giochi", Choice(&["recent", "name", "random"]))
         .def("recent")

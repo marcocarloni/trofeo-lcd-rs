@@ -789,6 +789,11 @@ impl Layer {
 
     /// Thin outline just inside a rounded rectangle.
     fn stroke_rrect(&mut self, rect: (f32, f32, f32, f32), radius: f32, thick: f32, rgb: Rgb, alpha: u8) {
+        self.stroke_rrect_by(rect, radius, thick, &|_| rgb, alpha);
+    }
+
+    /// The same with `color(t)`: t = 0-1 from the left to the right edge.
+    fn stroke_rrect_by(&mut self, rect: (f32, f32, f32, f32), radius: f32, thick: f32, color: &dyn Fn(f32) -> Rgb, alpha: u8) {
         let (x, y, w, h) = rect;
         let r = radius.min(w / 2.0).min(h / 2.0).max(0.0);
         let band = thick + r.min(thick + 2.0) + 2.0;
@@ -809,7 +814,7 @@ impl Layer {
                     let inner = rrect_cov(fx, fy, x + thick, y + thick, w - 2.0 * thick, h - 2.0 * thick, (r - thick).max(0.0));
                     let cov = (outer - inner).clamp(0.0, 1.0);
                     if cov > 0.0 {
-                        self.over(px, py, rgb, (alpha as f32 * cov).round() as u8);
+                        self.over(px, py, color(((fx - x) / w).clamp(0.0, 1.0)), (alpha as f32 * cov).round() as u8);
                     }
                 }
                 px += 1;

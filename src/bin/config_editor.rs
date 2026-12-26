@@ -1152,6 +1152,13 @@ fn profile_combo(ui: &mut egui::Ui, id: &str, now: &mut String, names: &[String]
     *now != before
 }
 
+/// The settings that give a profile to all the games of a store.
+const STORE_GAMES: [(&str, &str, &str); 3] = [
+    ("profile_steam_games", "Every Steam game", "Tutti i giochi Steam"),
+    ("profile_epic_games", "Every Epic game", "Tutti i giochi Epic"),
+    ("profile_battlenet_games", "Every Battle.net game", "Tutti i giochi Battle.net"),
+];
+
 fn field_row(ui: &mut egui::Ui, ed: &mut Ed, f: &Field, l: Lang) {
     let is_set = ed.get(&f.key).is_some();
     let wide = matches!(f.kind, Kind::Multi(_) | Kind::Layout | Kind::Tiles | Kind::TileColumn | Kind::Panels { .. } | Kind::ColorList | Kind::BarColor);
@@ -2319,7 +2326,7 @@ impl App {
         });
     }
 
-    /// "Profiles": which program brings which profile (`profile_steam_games`, `profile_rules`).
+    /// "Profiles": which program brings which profile (`STORE_GAMES`, `profile_rules`).
     fn rules_block(&mut self, ui: &mut egui::Ui) {
         use trofeo_lcd::profiles as pf;
         let l = self.lang;
@@ -2327,17 +2334,19 @@ impl App {
         ui.add_space(8.0);
         ui.label(RichText::new(tr(l, "The profile of each program", "Il profilo di ogni programma")).strong().color(Color32::from_rgb(140, 190, 255)));
         ui.separator();
-        ui.horizontal(|ui| {
-            ui.label(tr(l, "Every Steam game", "Tutti i giochi Steam"));
-            let mut now = self.ed.get("profile_steam_games").unwrap_or_default();
-            if profile_combo(ui, "steam_games", &mut now, &names, tr(l, "(no profile)", "(nessun profilo)"), l) {
-                if now.is_empty() {
-                    self.ed.unset("profile_steam_games");
-                } else {
-                    self.ed.set("profile_steam_games", &now);
+        for (key, en, it) in STORE_GAMES {
+            ui.horizontal(|ui| {
+                ui.label(tr(l, en, it));
+                let mut now = self.ed.get(key).unwrap_or_default();
+                if profile_combo(ui, key, &mut now, &names, tr(l, "(no profile)", "(nessun profilo)"), l) {
+                    if now.is_empty() {
+                        self.ed.unset(key);
+                    } else {
+                        self.ed.set(key, &now);
+                    }
                 }
-            }
-        });
+            });
+        }
         ui.label(RichText::new(tr(
             l,
             "Games you install later are included. A program in the list below keeps its own profile.",
@@ -2682,7 +2691,7 @@ impl App {
         if self.section == "frame" || self.section == "tiles" || self.section == "steam" {
             let name = self.section.clone();
             let names = self.layout_names();
-            match names.iter().position(|n| *n == name) {
+            match names.iter().position(|n| *n == name || (name == "steam" && (n == "epic" || n == "battlenet"))) {
                 Some(i) => {
                     if self.pv_section != self.section {
                         self.layout_idx = i;
@@ -2728,7 +2737,7 @@ impl App {
                         ui.separator();
                     }
                 }
-                if f.key == "profile_steam_games" {
+                if STORE_GAMES.iter().any(|(key, ..)| f.key == *key) {
                     continue; // chosen from a list, with the rules below
                 }
                 field_row(ui, &mut self.ed, f, l);

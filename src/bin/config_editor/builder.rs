@@ -1014,6 +1014,11 @@ impl Builder {
                         ui.add(egui::Slider::new(&mut e.from, 0..=6).custom_formatter(|v, _| if v < 1.0 { "today".to_string() } else if v < 2.0 { "tomorrow".to_string() } else { format!("+{v:.0}") }));
                         ui.end_row();
                     }
+                    if e.kind == Kind::Forecast && e.shape != free::SpecShape::Column {
+                        ui.label(tr(l, "Big texts", "Scritte grandi"));
+                        ui.checkbox(&mut e.big, "").on_hover_text(tr(l, "The temperatures beside the icon, with \"Today\" and \"Tomorrow\"", "Le temperature accanto all'icona, con \"Oggi\" e \"Domani\""));
+                        ui.end_row();
+                    }
                     if matches!(e.kind, Kind::Weather | Kind::Forecast) {
                         ui.label(tr(l, "Light page", "Pagina chiara"));
                         ui.checkbox(&mut e.light, "").on_hover_text(tr(l, "Darker clouds, for a light background", "Nuvole più scure, per uno sfondo chiaro"));
@@ -1082,6 +1087,19 @@ impl Builder {
                         });
                         ui.end_row();
                     }
+                });
+                ui.horizontal(|ui| {
+                    let name = |w: free::When| match w {
+                        free::When::Always => tr(l, "always", "sempre"),
+                        free::When::Song => tr(l, "with a song", "con un brano"),
+                        free::When::NoSong => tr(l, "without a song", "senza un brano"),
+                    };
+                    ui.label(tr(l, "Shown", "Mostrato"));
+                    egui::ComboBox::from_id_salt("builder_when").selected_text(name(e.when)).width(130.0).show_ui(ui, |ui| {
+                        for w in free::When::ALL {
+                            ui.selectable_value(&mut e.when, *w, name(*w));
+                        }
+                    });
                 });
                 ui.checkbox(&mut lock, tr(l, "Lock (the mouse does not move it)", "Blocca (il mouse non lo sposta)"));
                 ui.horizontal_wrapped(|ui| {

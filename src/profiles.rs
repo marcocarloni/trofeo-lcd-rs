@@ -206,13 +206,14 @@ pub fn rule_match(rules: &[(String, String)], exe: &str) -> Option<String> {
     rules.iter().find(|(e, _)| e.strip_suffix(".exe").unwrap_or(e) == file).map(|(_, n)| n.clone())
 }
 
-/// `profile_steam_games = gaming`: the profile for every game of a Steam library (empty or `none`: none).
-pub fn parse_steam_games(s: &str) -> Result<Option<String>, String> {
+/// `profile_steam_games = gaming` (`key`; also Epic and Battle.net): the profile for every game of a
+/// store (empty or `none`: none).
+pub fn parse_store_games(key: &str, s: &str) -> Result<Option<String>, String> {
     let name = s.trim().to_ascii_lowercase();
     if name.is_empty() || name == "none" {
         return Ok(None);
     }
-    valid_name(&name).map_err(|e| format!("profile_steam_games: '{name}': {e}"))?;
+    valid_name(&name).map_err(|e| format!("{key}: '{name}': {e}"))?;
     Ok(Some(name))
 }
 
@@ -224,6 +225,62 @@ pub fn is_steam_game(exe: &str) -> bool {
     let path = exe.replace('\\', "/").to_ascii_lowercase();
     let Some((_, rest)) = path.split_once("/steamapps/common/") else { return false };
     rest.split_once('/').is_some_and(|(folder, _)| !TOOLS.iter().any(|t| folder.starts_with(t)))
+}
+
+/// The folder of the game `exe` belongs to: the nearest one above it with `mark` in it, the file or
+/// folder a store leaves in every game it installs, wherever that is.
+fn marked_folder(exe: &Path, mark: &str) -> Option<PathBuf> {
+    // the root of a drive is not a game
+    exe.ancestors().skip(1).take(10).find(|d| d.parent().is_some() && d.file_name().is_some() && d.join(mark).exists()).map(Path::to_path_buf)
+}
+
+/// Whether `exe` is somewhere in `folder` (as in the settings; empty = no).
+fn is_inside(exe: &str, folder: &str) -> bool {
+    let clean = |s: &str| s.trim().trim_matches('"').replace('\\', "/").to_ascii_lowercase();
+    let folder = clean(folder);
+    let folder = folder.trim_end_matches('/');
+    !folder.is_empty() && clean(exe).strip_prefix(folder).is_some_and(|rest| rest.starts_with('/'))
+}
+
+/// The folder of the Epic game `exe` belongs to: Epic leaves a folder `.egstore` in each of them.
+pub fn epic_folder(exe: &Path) -> Option<PathBuf> {
+    marked_folder(exe, ".egstore")
+}
+
+/// The folder of the Battle.net game `exe` belongs to: each has a file `.product.db`, as the
+/// Battle.net app itself.
+pub fn battlenet_folder(exe: &Path) -> Option<PathBuf> {
+    marked_folder(exe, ".product.db").filter(|d| !d.join("Battle.net.exe").exists())
+}
+
+/// Whether the program `exe` (a full path) is a game installed by Epic: in the usual folders
+/// (`Epic Games`), in `folder` (`profile_epic_folder`), or marked as such anywhere else. The
+/// launcher and the Unreal Engine are not games.
+pub fn is_epic_game(exe: &Path, folder: &str) -> bool {
+    const TOOLS: [&str; 5] = ["launcher", "ue_", "directxredist", "epic online services", "unreal"];
+    let path = exe.to_string_lossy().replace('\\', "/").to_ascii_lowercase();
+    let file = path.rsplit('/').next().unwrap_or_default();
+    if ["epicgameslauncher", "epicwebhelper", "unreal", "ue4editor"].iter().any(|t| file.starts_with(t)) {
+        return false;
+    }
+    if let Some((_, rest)) = path.split_once("/epic games/") {
+        if let Some((game, _)) = rest.split_once('/') {
+            return !TOOLS.iter().any(|t| game.starts_with(t));
+        }
+    }
+    is_inside(&path, folder) || epic_folder(exe).is_some()
+}
+
+/// Whether the program `exe` (a full path) is a game installed by Battle.net: in `folder`
+/// (`profile_battlenet_folder`) or marked as such anywhere (these games have no usual folder of
+/// their own). The app and the launchers of the games are not games.
+pub fn is_battlenet_game(exe: &Path, folder: &str) -> bool {
+    let path = exe.to_string_lossy().replace('\\', "/").to_ascii_lowercase();
+    let file = path.rsplit('/').next().unwrap_or_default();
+    if file.starts_with("battle.net") || file.contains("launcher") || file.starts_with("blizzard") || path.contains("/battle.net/") {
+        return false;
+    }
+    is_inside(&path, folder) || battlenet_folder(exe).is_some()
 }
 
 /// What to do with the rules: the state of "which profile do the rules want now".
@@ -364,9 +421,50 @@ mod tests {
         for other in [r"C:\Program Files (x86)\Steam\steam.exe", r"D:\Steam\steamapps\common\SteamVR\bin\vrmonitor.exe", r"C:\Games\Balatro\Balatro.exe", "balatro", ""] {
             assert!(!is_steam_game(other), "{other}");
         }
-        assert_eq!(parse_steam_games(" Gaming ").unwrap().as_deref(), Some("gaming"));
-        assert_eq!((parse_steam_games("").unwrap(), parse_steam_games("none").unwrap()), (None, None));
-        assert!(parse_steam_games("Bad Name").is_err());
+        let parse = |s| parse_store_games("profile_epic_games", s);
+        assert_eq!(parse(" Gaming ").unwrap().as_deref(), Some("gaming"));
+        assert_eq!((parse("").unwrap(), parse("none").unwrap()), (None, None));
+        assert!(parse("Bad Name").unwrap_err().starts_with("profile_epic_games:"));
+    }
+
+    #[test]
+    fn epic_and_battlenet_games_are_known_by_what_the_store_leaves_in_them() {
+        let dir = std::env::temp_dir().join(format!("trofeo_stores_{}", std::process::id()));
+        let make = |p: &str| {
+            let p = dir.join(p);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(&p, "").unwrap();
+            p
+        };
+        // Epic, in a folder of the user's own
+        std::fs::create_dir_all(dir.join("Mine/Tiny Orchard/.egstore")).unwrap();
+        let epic = make("Mine/Tiny Orchard/Game/Binaries/Win64/Orchard-Win64-Shipping.exe");
+        assert_eq!(epic_folder(&epic), Some(dir.join("Mine/Tiny Orchard")));
+        assert!(is_epic_game(&epic, "") && !is_battlenet_game(&epic, ""));
+        // Battle.net: a game, its launcher, the app
+        make("Cards/.product.db");
+        let (cards, starter) = (make("Cards/_retail_/Cards.exe"), make("Cards/Cards Beta Launcher.exe"));
+        assert_eq!(battlenet_folder(&cards), Some(dir.join("Cards")));
+        assert!(is_battlenet_game(&cards, "") && !is_epic_game(&cards, "") && !is_battlenet_game(&starter, ""));
+        make("App/.product.db");
+        make("App/Battle.net.exe");
+        assert!(!is_battlenet_game(&make("App/Battle.net.123/helper.exe"), ""));
+        // no mark: only in the folder of the settings
+        let plain = make("Other/Doom/doom.exe");
+        for is_game in [is_epic_game, is_battlenet_game] {
+            assert!(!is_game(&plain, "") && !is_game(&plain, " ") && !is_game(&plain, &dir.join("Oth").to_string_lossy()));
+            assert!(is_game(&plain, &dir.join("Other").to_string_lossy()));
+            assert!(is_game(&plain, &format!("{}/", dir.join("Other").to_string_lossy())));
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+        // the usual folders of Epic need no mark; its own programs are not games
+        for game in [r"C:\Program Files\Epic Games\Fortnite\FortniteGame\Binaries\Win64\FortniteClient-Win64-Shipping.exe", "C:/Users/me/Epic Games/rocketleague/Binaries/Win64/RocketLeague.exe"] {
+            assert!(is_epic_game(Path::new(game), ""), "{game}");
+        }
+        for other in [r"C:\Program Files (x86)\Epic Games\Launcher\Portal\Binaries\Win64\EpicGamesLauncher.exe", r"C:\Program Files\Epic Games\UE_5.8\Engine\Binaries\Win64\UnrealEditor.exe", r"C:\Users\me\AppData\Local\Epic Games\Launcher\EpicGamesLauncher.exe", "notepad", ""] {
+            assert!(!is_epic_game(Path::new(other), ""), "{other}");
+        }
+        assert!(!is_battlenet_game(Path::new(r"C:\Program Files (x86)\Battle.net\Battle.net.exe"), "") && !is_battlenet_game(Path::new(""), ""));
     }
 
     #[test]

@@ -38,6 +38,7 @@ mod fade;
 mod pixel_game;
 mod spectrum;
 mod steam;
+mod stores;
 mod frame;
 mod free_draw;
 mod tiles;
@@ -227,6 +228,12 @@ struct Config {
     profile_rules: Vec<(String, String)>,
     /// `profile_steam_games`: the profile for the games of Steam that no rule names.
     profile_steam_games: Option<String>,
+    /// `profile_epic_games` and `profile_epic_folder`: the same for Epic, with a folder of games.
+    profile_epic_games: Option<String>,
+    profile_epic_folder: String,
+    /// `profile_battlenet_games` and `profile_battlenet_folder`: the same for Battle.net.
+    profile_battlenet_games: Option<String>,
+    profile_battlenet_folder: String,
     /// The profile that was laid over the configuration file (None = none).
     active_profile: Option<String>,
     /// `landscape` (default) or `portrait` (screen mounted upright) —
@@ -318,6 +325,8 @@ struct PreviewReq {
 enum PreviewState {
     /// Nothing is playing: the big clock / the panel layout.
     Idle,
+    /// The same with no track at all (what `when=no_song` shows in a free layout).
+    Silent,
     /// Music is playing: the spectrum.
     Playing,
     /// The now-playing card (only when `music_screen = true`).
@@ -693,13 +702,14 @@ fn parse_args() -> anyhow::Result<Config> {
             "--preview-time" => preview_secs = next_f32(&mut args, "--preview-time")? as f64,
             "--preview-layout" => preview_layout = next_u64(&mut args, "--preview-layout")? as usize,
             "--preview-state" => {
-                let raw = args.next().ok_or_else(|| anyhow::anyhow!("--preview-state requires idle | playing | music | gaming"))?;
+                let raw = args.next().ok_or_else(|| anyhow::anyhow!("--preview-state requires idle | silent | playing | music | gaming"))?;
                 preview_state = match raw.to_ascii_lowercase().as_str() {
                     "idle" => PreviewState::Idle,
+                    "silent" => PreviewState::Silent,
                     "playing" | "spectrum" => PreviewState::Playing,
                     "music" => PreviewState::Music,
                     "gaming" | "game" => PreviewState::Gaming,
-                    _ => anyhow::bail!("--preview-state: '{raw}' not valid (idle | playing | music | gaming)"),
+                    _ => anyhow::bail!("--preview-state: '{raw}' not valid (idle | silent | playing | music | gaming)"),
                 };
             }
             "--lcd-list" => {
@@ -802,7 +812,10 @@ fn parse_args() -> anyhow::Result<Config> {
         }
     };
     let profile_rules = trofeo_lcd::profiles::parse_rules(file.get("profile_rules").unwrap_or("")).map_err(|e| anyhow::anyhow!(e))?;
-    let profile_steam_games = trofeo_lcd::profiles::parse_steam_games(file.get("profile_steam_games").unwrap_or("")).map_err(|e| anyhow::anyhow!(e))?;
+    let store_games = |key: &str| trofeo_lcd::profiles::parse_store_games(key, file.get(key).unwrap_or("")).map_err(|e| anyhow::anyhow!(e));
+    let profile_steam_games = store_games("profile_steam_games")?;
+    let profile_epic_games = store_games("profile_epic_games")?;
+    let profile_battlenet_games = store_games("profile_battlenet_games")?;
     // Peak amplitude (0.0-1.0) below which audio is considered "silent" (EQ
     // bars stay down, FPS drops to idle). Loopback capture reflects the
     // system/app volume, so a quiet listening level can dip under the
@@ -980,6 +993,10 @@ fn parse_args() -> anyhow::Result<Config> {
         profile_key,
         profile_rules,
         profile_steam_games,
+        profile_epic_games,
+        profile_epic_folder: file.get("profile_epic_folder").unwrap_or("").to_string(),
+        profile_battlenet_games,
+        profile_battlenet_folder: file.get("profile_battlenet_folder").unwrap_or("").to_string(),
         active_profile: file.profile.clone(),
         orientation,
         panel,
@@ -1025,7 +1042,7 @@ const OVERRIDE_KEYS: &[&str] = &[
     "music_screen", "music_blur", "music_progress", "music_bg", "music_bg_brightness",
     "music_bg_blur", "music_bg_fit", "music_bg_color", "music_stats", "music_spectrum_color",
     "music_layout", "music_colors", "music_cover_colors", "music_font", "music_text_color", "music_clock", "music_label", "music_album", "music_album_beside", "music_title_bold", "music_title_tint", "music_glow",
-    "music_clock_size", "music_times_size", "music_text_plain", "music_apps", "leds_music", "leds_brightness", "leds_tune", "leds_gaming", "leds_hot",
+    "music_clock_size", "music_times_size", "music_text_plain", "music_apps", "leds_music", "leds_brightness", "leds_tune", "leds_gaming", "leds_gaming_flow", "leds_hot",
     "pixel_game", "pixel_game_hero", "pixel_game_height", "pixel_game_hud",
     "background_effect", "effect_palette", "effect_colors", "effect_palette_interval",
     "effect_speed", "effect_scale", "effect_brightness", "effect_fps", "effect_level", "effect_theme", "effect_flip", "effect_level_source", "effect_level_min", "effect_reactive",
@@ -1116,7 +1133,7 @@ fn item_key(key: &str) -> Option<(usize, &str)> {
 }
 
 fn is_override_key(key: &str) -> bool {
-    OVERRIDE_KEYS.contains(&key) || item_key(key).is_some() || key == "net_unit" || key == "mem_unit" || key == "ram_unit" || key == "nowplaying_width" || key == "nowplaying_label" || key == "fps_item" || key == "clock_backdrop" || key == "clock_format" || key == "clock_ampm" || key == "theme" || key.starts_with("night_") || key.starts_with("alert_") || key.starts_with("profile") || key == "bar_animation" || key == "screen_fade_ms" || key == "screen_fade_style" || key == "clock_time_size" || key == "clock_date_size" || key == "weather_unit" || key.starts_with("calendar_") || key == "weather_bar" || key.starts_with("cozy_") || key.starts_with("weather_bar_") || key == "ticker_position" || key == "ticker_size" || key == "ticker_color" || key == "ticker_backdrop" || key == "ticker_width" || key == "percent_decimals" || key == "font" || key == "font_weight" || key == "tiles" || key.starts_with("tiles_") || key.starts_with("frame_") || key == "lcd_index" || key == "start_other_screens" || key == "lhm" || key.starts_with("lhm_") || key.starts_with("dash_") || key == "deck" || key == "deck_gauge" || key == "cards" || key.starts_with("cards_") || key == "orbit" || key.starts_with("orbit_") || key == "console" || key.starts_with("console_") || key == "blueprint" || key.starts_with("blueprint_") || key == "dots" || key.starts_with("dots_") || key == "lanes" || key.starts_with("lanes_") || key == "pillars" || key.starts_with("pillars_") || key.starts_with("gaming_") || key.starts_with("steam_") || key.starts_with("hid_") || key == "deepcool_source" || key == "deepcool_mode" || key == "deepcool_fan" || key == "deepcool_alternate" || (key.starts_with("tile_") && key.ends_with("_color"))
+    OVERRIDE_KEYS.contains(&key) || item_key(key).is_some() || key == "net_unit" || key == "mem_unit" || key == "ram_unit" || key == "nowplaying_width" || key == "nowplaying_label" || key == "fps_item" || key == "clock_backdrop" || key == "clock_format" || key == "clock_ampm" || key == "theme" || key.starts_with("night_") || key.starts_with("alert_") || key.starts_with("profile") || key == "bar_animation" || key == "screen_fade_ms" || key == "screen_fade_style" || key == "clock_time_size" || key == "clock_date_size" || key == "weather_unit" || key.starts_with("calendar_") || key == "weather_bar" || key.starts_with("cozy_") || key.starts_with("weather_bar_") || key == "ticker_position" || key == "ticker_size" || key == "ticker_color" || key == "ticker_backdrop" || key == "ticker_width" || key == "percent_decimals" || key == "font" || key == "font_weight" || key == "tiles" || key.starts_with("tiles_") || key.starts_with("frame_") || key == "lcd_index" || key == "start_other_screens" || key == "lhm" || key.starts_with("lhm_") || key.starts_with("dash_") || key == "deck" || key == "deck_gauge" || key == "cards" || key.starts_with("cards_") || key == "orbit" || key.starts_with("orbit_") || key == "console" || key.starts_with("console_") || key == "blueprint" || key.starts_with("blueprint_") || key == "dots" || key.starts_with("dots_") || key == "lanes" || key.starts_with("lanes_") || key == "pillars" || key.starts_with("pillars_") || key.starts_with("gaming_") || key.starts_with("steam_") || matches!(key, "epic_path" | "epic_games" | "battlenet_path") || key.starts_with("hid_") || key == "deepcool_source" || key == "deepcool_mode" || key == "deepcool_fan" || key == "deepcool_alternate" || (key.starts_with("tile_") && key.ends_with("_color"))
 }
 
 /// Style for a single item of the info block.
@@ -1412,6 +1429,10 @@ fn parse_ui_options(file: &ConfigFile) -> anyhow::Result<UiOptions> {
             Some(v) => anyhow::bail!("leds_brightness: must be between 5 and 100 (got {v})"),
         },
         leds_gaming: file.get("leds_gaming").map_or(Ok(Vec::new()), |v| tiles::parse_rgb_list("leds_gaming", v))?,
+        leds_gaming_flow: match file.get_u32("leds_gaming_flow").map_err(|e| anyhow::anyhow!(e))?.unwrap_or(0) {
+            v if v <= 120 => v,
+            v => anyhow::bail!("leds_gaming_flow: must be between 0 and 120 (got {v})"),
+        },
         leds_hot: parse_color_opt(file, "leds_hot")?,
         leds_tune: leds::parse_tune(file.get("leds_tune").unwrap_or("")).map_err(|e| anyhow::anyhow!(e))?,
         gaming: parse_gaming(file)?,
@@ -2759,13 +2780,18 @@ fn main() -> anyhow::Result<()> {
                 }
             }
         }
-        let has_rules = !config.profile_rules.is_empty() || config.profile_steam_games.is_some();
+        let has_stores = config.profile_steam_games.is_some() || config.profile_epic_games.is_some() || config.profile_battlenet_games.is_some();
+        let has_rules = !config.profile_rules.is_empty() || has_stores;
         if has_rules && last_rule_check.elapsed() >= Duration::from_secs(2) {
             last_rule_check = Instant::now();
             let matched = foreground::foreground_exe_name().and_then(|e| trofeo_lcd::profiles::rule_match(&config.profile_rules, &e)).or_else(|| {
                 // a program with a rule of its own keeps it
-                let steam = config.profile_steam_games.as_ref()?;
-                foreground::window_info().filter(|w| trofeo_lcd::profiles::is_steam_game(&w.exe.to_string_lossy())).map(|_| steam.clone())
+                use trofeo_lcd::profiles as pf;
+                let exe = has_stores.then(foreground::window_info)??.exe;
+                let steam = config.profile_steam_games.as_ref().filter(|_| pf::is_steam_game(&exe.to_string_lossy()));
+                let epic = || config.profile_epic_games.as_ref().filter(|_| pf::is_epic_game(&exe, &config.profile_epic_folder));
+                let battlenet = || config.profile_battlenet_games.as_ref().filter(|_| pf::is_battlenet_game(&exe, &config.profile_battlenet_folder));
+                steam.or_else(epic).or_else(battlenet).cloned()
             });
             let want = rule_state.update(matched, Instant::now());
             if want != trofeo_lcd::profiles::auto() {
@@ -2842,8 +2868,11 @@ fn main() -> anyhow::Result<()> {
             // a full-screen design of its own: no status lines over it
             ACTIVE_PANEL.store(true, std::sync::atomic::Ordering::Relaxed);
         }
-        if game_style.is_some() || active_def.is_some_and(|d| d.name == "steam") {
+        if game_style.is_some() {
             steam::request(opts().steam.path.as_deref());
+        }
+        if let Some(shop) = active_def.and_then(|d| stores::Shop::from_layout(d.name)) {
+            stores::request(shop, opts().steam.path.as_deref(), &opts().steam.stores);
         }
         // Which game it is: the program in the foreground (looked at twice a second).
         if game_style.is_some() {
@@ -2886,7 +2915,7 @@ fn main() -> anyhow::Result<()> {
                 led_link = leds::LedLink::start(led_addr, share_dir.as_deref()).ok();
             }
             if let Some(l) = &led_link {
-                l.set(&look, &o.leds_tune);
+                l.set(&look, o.leds_gaming_flow, &o.leds_tune);
             }
         }
         // One of the new designs of the music screen (`music_layout`), drawn by `tiles/music.rs`.
@@ -2940,9 +2969,11 @@ fn main() -> anyhow::Result<()> {
             None => target_fps,
         };
         // The Steam cover flow (see `tiles/steam_flow.rs`): smooth while the row slides.
-        let steam_now = is_idle && active_def.is_some_and(|d| d.name == "steam") && !(gaming_now && ui_show.dashboard);
-        let target_fps = if steam_now {
-            let n = steam::shared().map_or(0, |l| l.games.len());
+        // (and the ones of Epic and Battle.net)
+        let shop_now = active_def.and_then(|d| stores::Shop::from_layout(d.name)).filter(|_| is_idle && !(gaming_now && ui_show.dashboard));
+        let steam_now = shop_now.is_some();
+        let target_fps = if let Some(shop) = shop_now {
+            let n = stores::shared(shop).map_or(0, |l| l.games.len());
             target_fps.max(steam_screen.wanted_fps(&opts().steam, n, config.ui.effect.fps as f32, config.active_fps))
         } else {
             target_fps
@@ -3270,10 +3301,11 @@ fn main() -> anyhow::Result<()> {
             };
             music_layout_screen.draw(&mut fb, area, t, &bar_heights, peak_tracker.peaks(), &stats, &opts(), None);
         }
-        if steam_now && widget_data.is_some() {
+        if let (Some(shop), true) = (shop_now, widget_data.is_some()) {
             let area = screen_area;
             let env = tiles::Env { fps: config.active_fps, ffmpeg: config.ffmpeg.as_deref(), effect: &config.ui.effect, secs: None };
-            let lib = steam::shared();
+            let lib = stores::shared(shop);
+            steam_screen.show(shop);
             steam_screen.draw(&mut fb, area, lib.as_ref(), color_mode, &opts().steam, &env);
         }
         if let (true, Some(wd)) = (frame_now, widget_data.as_ref()) {
@@ -3597,7 +3629,10 @@ fn render_preview(config: &Config, req: &PreviewReq) -> anyhow::Result<Framebuff
     set_ui_options(config.ui.clone());
     let Display { background, composite, mut fb, mut ui, .. } = build_display(config)?;
     let mut background = background;
-    let (wd, gpu_data, weather) = preview_data();
+    let (mut wd, gpu_data, weather) = preview_data();
+    if req.state == PreviewState::Silent {
+        (wd.track, wd.cover, wd.now_playing, wd.track_playing) = (None, None, None, false);
+    }
     // pictures made without the network show sample figures for Pi-hole
     pihole::use_sample(true);
     // the sample FPS, so the "fps" item of the info block shows in the preview
@@ -3627,7 +3662,8 @@ fn render_preview(config: &Config, req: &PreviewReq) -> anyhow::Result<Framebuff
     let tiles_now = is_idle && active_def.is_some_and(|d| d.name == "tiles");
     let frame_now = is_idle && active_def.is_some_and(|d| d.name == "frame");
     let dash_now = active_def.and_then(|d| tiles::dash::Style::from_layout(d.name)).filter(|_| is_idle);
-    let steam_now = is_idle && active_def.is_some_and(|d| d.name == "steam");
+    let shop_now = active_def.and_then(|d| stores::Shop::from_layout(d.name)).filter(|_| is_idle);
+    let steam_now = shop_now.is_some();
     let color_mode = config.color_mode;
 
     let mut sys = System::new_all();
@@ -3674,11 +3710,13 @@ fn render_preview(config: &Config, req: &PreviewReq) -> anyhow::Result<Framebuff
         let env = tiles::Env { fps: config.active_fps, ffmpeg: config.ffmpeg.as_deref(), effect: &config.ui.effect, secs: Some(req.secs) };
         tiles::dash::DashScreen::new().draw(&mut fb, area, style, &wd, color_mode, &o.dash, &o.tiles, &env);
     }
-    if steam_now {
+    if let Some(shop) = shop_now {
         let area = screen_area;
         let env = tiles::Env { fps: config.active_fps, ffmpeg: config.ffmpeg.as_deref(), effect: &config.ui.effect, secs: Some(req.secs) };
-        let lib = steam::load_now(o.steam.path.as_deref());
-        tiles::steam_flow::SteamScreen::new().draw(&mut fb, area, lib.as_ref(), color_mode, &o.steam, &env);
+        let lib = stores::load_now(shop, o.steam.path.as_deref(), &o.steam.stores);
+        let mut screen = tiles::steam_flow::SteamScreen::new();
+        screen.show(shop);
+        screen.draw(&mut fb, area, lib.as_ref(), color_mode, &o.steam, &env);
     }
     if game_style.is_some() {
         let area = if composite {
@@ -3819,7 +3857,7 @@ fn render_preview(config: &Config, req: &PreviewReq) -> anyhow::Result<Framebuff
                 cpu: wd.cpu_pct,
                 net_kb: 970.0,
                 disk_mb: 17.0,
-                music: req.state != PreviewState::Idle,
+                music: !matches!(req.state, PreviewState::Idle | PreviewState::Silent),
                 bass: 0.4,
                 weather: Some(weather.icon),
                 hour: now.hour(),
@@ -4123,6 +4161,8 @@ struct UiOptions {
     leds_tune: Vec<leds::Tune>,
     /// With the gaming screen, the LEDs have these colors (empty = off).
     leds_gaming: Vec<(u8, u8, u8)>,
+    /// Seconds these colors take to go round along the LEDs (0 = they stand still).
+    leds_gaming_flow: u32,
     /// Over `alert_cpu_temp` / `alert_gpu_temp`, the LEDs have this color.
     leds_hot: Option<(u8, u8, u8)>,
     /// When the automatic gaming screen takes over (`gaming_*`).
@@ -4225,6 +4265,7 @@ impl Default for UiOptions {
             leds_brightness: 100,
             leds_tune: Vec::new(),
             leds_gaming: Vec::new(),
+            leds_gaming_flow: 0,
             leds_hot: None,
             gaming: GamingSettings::default(),
             music_bg: music_screen::Bg::default(),
@@ -5824,6 +5865,71 @@ mod layout_tests {
             assert!(draw(true, true) != plain, "{w}x{h}: the song is there");
             assert!(draw(true, false) == plain, "{w}x{h}: paused, the screen is as without the option");
         }
+    }
+
+    #[test]
+    fn the_colours_of_the_neon_screen_move_only_when_asked() {
+        use tiles::game::{GameScreen, Layout, Settings};
+        let (wd, _, _) = preview_data();
+        let info = game_info::GameInfo::sample();
+        let o = UiOptions::default();
+        let effect = effect::Settings::default();
+        let draw = |s: &Settings, secs: f64| {
+            let env = tiles::Env { fps: 10.0, ffmpeg: None, effect: &effect, secs: Some(secs) };
+            let mut fb = Framebuffer::new(trofeo_lcd::Resolution::new(960, 231));
+            GameScreen::new().draw(&mut fb, (0, 0, 960, 231), &wd, Some(&info), "", ColorMode::Default, s, &o.tiles, &env);
+            fb.as_bytes().to_vec()
+        };
+        let still = Settings { layout: Layout::Neon, clock: false, ..Default::default() };
+        let flow = Settings { flow: 12, ..still.clone() };
+        assert!(draw(&still, 0.0) == draw(&still, 3.0));
+        assert!(draw(&flow, 0.0) != draw(&flow, 3.0), "a quarter of a turn later");
+        assert!(draw(&flow, 1.0) == draw(&flow, 13.0), "a whole turn later it is the same");
+        // a single colour of the user's stays what it is
+        let one = Settings { colors: Some(vec![(0, 200, 255)]), ..still.clone() };
+        assert!(draw(&one, 0.0) == draw(&Settings { flow: 12, ..one.clone() }, 3.0));
+        // only this design moves, and only it asks for more frames
+        let arena = Settings { layout: Layout::Arena, ..flow.clone() };
+        assert!(draw(&arena, 0.0) == draw(&arena, 3.0));
+        let fps = |s: &Settings| GameScreen::wanted_fps(s, 15.0, 30.0);
+        assert_eq!((fps(&still), fps(&arena)), (4.0, 4.0));
+        assert!(fps(&flow) > 4.0);
+        let conf = |t: &str| parse_ui_options(&ConfigFile::parse(t).unwrap()).map(|o| o.game.flow);
+        assert_eq!((conf("").unwrap(), conf("gaming_flow = 12\n").unwrap()), (0, 12));
+        assert!(conf("gaming_flow = 500\n").is_err());
+    }
+
+    #[test]
+    fn the_neon_screen_can_have_a_bright_ground_under_a_dark_sky() {
+        use tiles::game::{GameScreen, Layout, Settings};
+        let (wd, _, _) = preview_data();
+        let info = game_info::GameInfo::sample();
+        let o = UiOptions::default();
+        let effect = effect::Settings::default();
+        let env = tiles::Env { fps: 10.0, ffmpeg: None, effect: &effect, secs: Some(0.0) };
+        // how much of the sky and of the ground is dark (the lines on it are)
+        let dark = |s: &Settings, (w, h): (u32, u32)| {
+            let mut fb = Framebuffer::new(trofeo_lcd::Resolution::new(w, h));
+            GameScreen::new().draw(&mut fb, (0, 0, w, h), &wd, Some(&info), "", ColorMode::Default, s, &o.tiles, &env);
+            let horizon = if h > w { h * 33 / 100 } else { h * 65 / 100 };
+            let part = |rows: std::ops::Range<u32>| {
+                let px = &fb.as_bytes()[(rows.start * w * 3) as usize..(rows.end * w * 3) as usize];
+                px.chunks_exact(3).filter(|p| p.iter().all(|c| *c < 150)).count() as f32 / (rows.len() as u32 * w) as f32
+            };
+            (part(0..horizon * 9 / 10), part(horizon..h))
+        };
+        let night = Settings { layout: Layout::Neon, ..Default::default() };
+        let day = Settings { bright: Some((0xA2, 0x4B, 0xFF)), ..night.clone() };
+        for size in [(1920, 462), (462, 1920)] {
+            let (n, d) = (dark(&night, size), dark(&day, size));
+            assert!(n.0 > 0.5 && n.1 > 0.5 && d.0 > 0.4 && d.1 < 0.2, "{size:?}: {n:?} {d:?}");
+        }
+        // the other designs do not have it
+        let arena = Settings { layout: Layout::Arena, ..night };
+        assert_eq!(dark(&arena, (960, 231)), dark(&Settings { bright: day.bright, ..arena.clone() }, (960, 231)));
+        let conf = |t: &str| parse_ui_options(&ConfigFile::parse(t).unwrap()).map(|o| o.game.bright);
+        assert_eq!((conf("").unwrap(), conf("gaming_bright = #A24BFF\n").unwrap()), (None, day.bright));
+        assert!(conf("gaming_bright = shiny\n").is_err());
     }
 
     #[test]

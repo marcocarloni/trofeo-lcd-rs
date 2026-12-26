@@ -192,6 +192,10 @@ language = en
 # profile_rules = mygame.exe=gaming, code.exe=work   # by the program in the foreground (Windows);
 #                                                    # goes back 5 seconds after leaving it
 # profile_steam_games = gaming                       # every game installed by Steam, new ones included
+# profile_epic_games = gaming                        # the same for Epic
+# profile_battlenet_games = gaming                   # the same for Battle.net
+# profile_epic_folder =                              # a folder with their games, if they are not recognised
+# profile_battlenet_folder =
 
 # Alerts: a pulsing border and a bar with the value when a reading stays over its limit.
 # Every limit is 0 = off by default.
@@ -275,6 +279,8 @@ language = en
 # gaming_fps_max = 144          # FPS at the end of the gauges (30-1000): your monitor's refresh rate
 # gaming_warn_temp = 80         # temperature (C) that turns red (50-110)
 # gaming_glow = 60              # glow around numbers and lines (0-100)
+# gaming_flow = 0               # seconds the colors take to go round (neon design; 0 = still)
+# gaming_bright = #A24BFF       # neon design: a bright ground of this color under a dark sky (default: all dark)
 # The game: its name comes from the program in the foreground (and from your Steam library for Steam games).
 # gaming_info = true            # show the name and the facts below
 # gaming_details = session, total, resolution   # session | total | resolution | memory | store
@@ -282,6 +288,7 @@ language = en
 # gaming_clock = true
 # gaming_music = false          # title and artist of the song while music plays (neon design)
 # leds_gaming = #DC2BFF, #00D0FF # the LEDs of the PC with this screen (OpenRGB with its SDK server on)
+# leds_gaming_flow = 0          # seconds these colors take to go round along the LEDs (0 = still)
 # gaming_palette = default      # default = the design's colors, or any preset of dash_palette (pastel, neon, sunset, ...)
 # gaming_colors = #FF2BD6, #00E5FF   # your own colors instead
 # gaming_font = auto            # auto | smooth | pixel
@@ -296,6 +303,10 @@ language = en
 # folder only (no account, no internet). Add "steam" to the layout list: layout = steam, or layout = default:30, steam:20
 # steam_path =                  # Steam's folder; empty = found by itself (registry, then the usual folders)
 # steam_order = recent          # recent | name | random
+# layout = epic and layout = battlenet show the games of those two apps the same way:
+# epic_games = installed        # installed | owned (also the ones that are not installed)
+# epic_path =                   # data folder of the Epic launcher; empty = found by itself
+# battlenet_path =              # folder with Battle.net's product.db; empty = found by itself
 # steam_only_covers = false     # true = skip the games Steam has no cover cached for
 # steam_interval = 6            # seconds per game (2-600)
 # steam_speed = 800             # milliseconds the slide takes (100-5000)

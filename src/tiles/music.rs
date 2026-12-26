@@ -1280,7 +1280,9 @@ mod tests {
             let mut o = opts(layout);
             change(&mut o.music);
             let mut fb = Framebuffer::new(trofeo_lcd::Resolution { width: w, height: h });
-            MusicScreen::new().draw(&mut fb, (0, 0, w, h), &track(true), &b, &b, &st, &o, Some(3.0));
+            // the time stands still: only what is changed may differ
+            let still = Some(Timeline { position_ms: 83_000, duration_ms: 215_000, playing: false, sampled_at: std::time::Instant::now() });
+            MusicScreen::new().draw(&mut fb, (0, 0, w, h), &TrackInfo { timeline: still, ..track(true) }, &b, &b, &st, &o, Some(3.0));
             fb.as_bytes().to_vec()
         };
         // every design takes them, on every shape
@@ -1293,7 +1295,9 @@ mod tests {
                 assert!(base != shot(layout, size, &|s| s.title_bold = true), "{layout:?} {size:?}: bold");
                 assert!(base != shot(layout, size, &|s| s.title_tint = true), "{layout:?} {size:?}: tint");
                 let bare = shot(layout, size, &|s| s.label = false);
-                assert!(bare != base || matches!(layout, Layout::Minimal | Layout::Equalizer), "{layout:?} {size:?}: label");
+                // (these never had it, the wave only when it is upright)
+                let none = matches!(layout, Layout::Minimal | Layout::Equalizer) || (layout == Layout::Wave && size.1 > size.0);
+                assert_eq!(bare == base, none, "{layout:?} {size:?}: label");
             }
         }
         // the long title of the sample stops before the bigger clock: between the two there is a

@@ -261,7 +261,7 @@ mod tests {
         for f in all.iter().filter(|f| shareable(f)) {
             assert!(!matches!(f.kind, Kind::Path | Kind::Folder), "{}", f.key);
         }
-        for k in ["background", "frame_folder", "steam_path", "weather_city", "ticker_source", "lhm_url", "update_check", "hid_mount", "gaming_bg_image", "tiles_bg_image"] {
+        for k in ["background", "frame_folder", "steam_path", "epic_path", "battlenet_path", "weather_city", "ticker_source", "lhm_url", "update_check", "hid_mount", "gaming_bg_image", "tiles_bg_image"] {
             if let Some(f) = all.iter().find(|f| f.key == k) {
                 assert!(!shareable(f), "{k} must not be shared");
             }

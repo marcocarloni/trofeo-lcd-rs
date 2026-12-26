@@ -898,6 +898,8 @@ alert_color = 255,160,0
 | `profile_key` | `--profile-key` | a hotkey such as `ctrl+alt+p` or `shift+f9` *(restart, Windows)* | none |
 | `profile_rules` | `--profile-rules` | `program=profile, program=profile` *(Windows)* | none |
 | `profile_steam_games` | — | the name of a profile: used for every game installed by Steam, new ones included *(Windows)* | none |
+| `profile_epic_games`, `profile_battlenet_games` | — | the same for the games of Epic and of Battle.net *(Windows)* | none |
+| `profile_epic_folder`, `profile_battlenet_folder` | — | a folder with games of that store, if they are not recognised by themselves | empty |
 
 A profile is a few settings that are laid over your configuration file **while it is in use**, and that you can switch at any moment without touching the file: another layout and brightness for gaming, a quiet theme for work, a dim one for the evening. It is a text file `profiles/<name>.profile` in a `profiles` folder next to the configuration file, with `key = value` lines:
 
@@ -918,6 +920,7 @@ theme = neon
 - **Hotkey** `profile_key = ctrl+alt+p`: every press goes to the next profile (none → first → … → last → none). Modifiers `ctrl`, `alt`, `shift`, `win`; keys `f1`-`f12`, `a`-`z`, `0`-`9`, `printscreen`; a letter or digit needs a modifier. A restart is needed to change it. Windows only.
 - **Rules** `profile_rules = mygame.exe=gaming, code.exe=work`: while that program (the name of its `.exe`, case does not matter) is the one in the foreground, its profile is used. The profile goes back **5 seconds after** leaving the program, so a quick Alt-Tab does not make the screen flip. Windows (on Linux under X11 the program name is found too). Checked every 2 seconds, and only when there are rules.
 - **Steam games** `profile_steam_games = gaming`: the profile for any program that runs from the `steamapps/common` folder of a Steam library, so a game you install later needs no rule. A rule in `profile_rules` wins over it.
+- **Epic and Battle.net games** `profile_epic_games = gaming`, `profile_battlenet_games = gaming`: the same. Epic games are known by the usual `Epic Games` folders or by the `.egstore` folder in each of them, Battle.net games by their `.product.db` file, so they can be anywhere. If one is not recognised, put the folder that holds the games in `profile_epic_folder` / `profile_battlenet_folder`: every program in it counts as a game.
 
 In the settings editor, *Screens → Profiles* sets the profile of each program and of the Steam games, lists the profiles, makes a new one (*Fill with the settings I changed* starts from what your file says; remove the lines you do not want) and edits the existing ones. Nothing runs while there are no profiles and none of the three keys is set.
 
@@ -1395,6 +1398,7 @@ ring  x=80 y=62 w=30 h=70 anchor=c value=gpu text="{gpu}"
 - `spectrum`: the music spectrum, as a row, a column or a circle, with its own colours, the left or the right channel, or only the bass, the mids or the highs. See [The spectrum in a layout](#the-spectrum-in-a-layout).
 - `image`: `file="C:\Pictures\logo.png"` (a path, or relative to the folder of the configuration file), `w`, `h` (the picture is fitted in), `opacity`. PNG, JPEG, GIF (first frame), BMP, WebP.
 - `cover`: the album cover of the track the player reports, `w`, `h` (the cover is the biggest square in it), `radius` (rounded corners, 0-50) and `opacity`. Nothing is drawn when nothing plays or the player gives no cover.
+- `when=` on any element: `always` (the default), `song` (only while the player reports a track) or `no_song` (only while it does not), so that the room of the song shows something else when there is none, for example `forecast ... when=no_song`. (`--preview-state silent` makes the preview without a track.)
 - A mistake is written on the screen with its line number (and in the console), and the rest of your settings keep working. The file is looked at again once a second, so what you save appears at once without a restart.
 
 **The builder**: drag a box to move it, drag the corner to resize it (everything but a text; a text is sized with its *Text size*), click an element (or its entry in the list) to edit it on the right. Arrows nudge by half a percent, Delete removes, Ctrl+D copies, Ctrl+Z / Ctrl+Y undo and redo, and Alt while dragging turns the snapping off (positions snap to half a percent and to the edges and middle). *Lock* stops the mouse from moving an element (for a background rectangle). Every change is saved at once; *Add it to the screens* puts the layout in your `layout` list, and then the screen follows your work as you make it. To share a layout, give the `.layout` file to someone; they put it in their `layouts` folder.
@@ -1414,7 +1418,7 @@ forecast x=66 y=6 w=31 h=88 shape=column from=1 days=5 light=true
 
 - `calendar`: the month of today, today in a disc (`color2`, orange by default), the holidays in `hot_color`, weekends a little dimmer; `color` is the colour of the numbers, `font` and `weight` as for a text. It always keeps room for six weeks, so it does not change size from a month to the next.
 - `weather`: the icon of the weather now (`w`, `h` give the room, the icon is the biggest square in it). `color=` draws it all in one colour; `light=true` makes the clouds darker, for a light background.
-- `forecast`: the next days with weekday, icon, high and low. `shape=row` puts a column for each day, `shape=column` a line for each day (with thin lines between, `color2`); `days` is how many (1-7), `from` the first one (`0` today, `1` tomorrow); `light`, `color` and `font` as above. The data is the 7-day forecast of the weather feature (it needs the weather to work: see [Weather](#weather)); the unit is `weather_unit`.
+- `forecast`: the next days with weekday, icon, high and low. `shape=row` puts a column for each day, `shape=column` a line for each day (with thin lines between, `color2`); `days` is how many (1-7), `from` the first one (`0` today, `1` tomorrow); `big=true` (in a row) makes the texts larger, with the temperatures beside the icon and "Today" and "Tomorrow" for the first two days; `light`, `color` and `font` as above. The data is the 7-day forecast of the weather feature (it needs the weather to work: see [Weather](#weather)); the unit is `weather_unit`.
 - More `{...}` for a text: `{weather_deg}` (`21°`; the smooth font draws the degree sign, the pixel font does not), `{weather_text}` (the conditions), `{weather_humidity}`, `{weather_high}`, `{weather_low}` (today), `{month}` and `{year}`.
 
 **Holidays** are the main national ones of the country (fixed dates, those tied to Easter and "the n-th Monday of the month" kind), worked out in the program: no network and no file. Check your official calendar for regional days.
@@ -2000,12 +2004,15 @@ What is shown while a game runs (see [the automatic gaming screen](#the-automati
 | `gaming_fps_max` | `30`-`1000`: FPS at the end of the gauges (your monitor's refresh rate) | `144` |
 | `gaming_warn_temp` | `50`-`110` °C from which a reading turns red | `80` |
 | `gaming_glow` | `0`-`100`: glow around numbers and lines | `60` |
+| `gaming_flow` | `0`-`120`: seconds the colors take to go round, flowing into each other (`neon` design; `0` = still). `bar_animation = false` stops them | `0` |
+| `gaming_bright` | a color, e.g. `#A24BFF`: the ground and the plates of the `neon` design in that bright color, with lighter texts, under a dark sky of the same tint: easier to read in daylight | none (all dark) |
 | `gaming_info` | `true` / `false`: the name of the game and its facts | `true` |
 | `gaming_details` | any of `session, total, resolution, memory, store` (`none` = no facts) | `session, total, resolution` |
 | `gaming_cover` | `true` / `false`: the Steam cover where the design has room | `true` |
 | `gaming_clock` | `true` / `false` | `true` |
 | `gaming_music` | `true` / `false`: title and artist of the song while music plays (`neon` design) | `false` |
 | `leds_gaming` | one or more colors: the LEDs of the PC with this screen, through OpenRGB (see `leds_music`); several flow into each other | off |
+| `leds_gaming_flow` | `0`-`120`: seconds two or more colors of `leds_gaming` take to go round along the LEDs (`0` = they stand still) | `0` |
 | `gaming_palette` / `gaming_colors` | `default` or a preset of `dash_palette` / your own colors, e.g. `#FF2BD6, #00E5FF` | the design's colors |
 | `gaming_font` / `gaming_text_color` | `auto` (the design's: pixel for arcade), `smooth`, `pixel` / a color | `auto` / by design |
 | `gaming_bg` | `design` (the gradient of the design), `global`, `color`, `gradient`, `effect`, `image` | `design` |
@@ -2038,6 +2045,14 @@ gaming_bg = effect          # with background_effect = aurora, for example
 | `steam_title` / `steam_details` / `steam_clock` | the name of the game / hours played and last time / the clock | `true` |
 | `steam_bg` | `blur` (the middle cover, blurred), `global`, `color`, `gradient`, `effect`, `image` | `blur` |
 | `steam_bg_color`, `steam_bg_image`, `steam_bg_dim` | colors, a picture, darken `0`-`100` | none, none, `0` |
+
+**Epic Games and Battle.net.** `layout = epic` and `layout = battlenet` are the same screen with the games of those two apps, and follow the same `steam_*` settings (a profile can give them others). Here too only local files are read: names, covers and last play from what the apps have cached. The older Epic launcher keeps no covers, so its games get a generated card. To show each library while its app is in front, make a profile per store and add rules: `profile_rules = steamwebhelper=steam, epicgameslauncher=epic, battle.net=battlenet`.
+
+| Key | Values | Default |
+|---|---|---|
+| `epic_games` | `installed`, or `owned`: also the games of your library that are not installed | `installed` |
+| `epic_path` | the launcher's data folder, with `installations.jsonl`; empty = `%LOCALAPPDATA%\com.epicgames.eglv2` | empty |
+| `battlenet_path` | the folder with `product.db`; empty = `%ProgramData%\Battle.net\Agent` | empty |
 
 With `steam_bg = global` the program's own background shows through — a picture, a video or an animated effect (`background_effect = aurora`). The row is redrawn only while it slides (a few times a second when it rests, more with an animated background). Covers are read one per frame and kept, so the first lap may show a card for a moment.
 

@@ -89,6 +89,55 @@ fn temp_width(value: f32, scale: u32) -> f32 {
     Framebuffer::text_width(&format!("{:.0}", value), scale) as f32 + (th * 0.13).max(1.6) * 3.6
 }
 
+/// A column for each day, for reading from afar: the name of the day on top ("Today",
+/// "Tomorrow", then the weekday), under it the icon with the high and the low beside it.
+#[allow(clippy::too_many_arguments)]
+fn draw_big_days(screen: &mut FreeScreen, fb: &mut Framebuffer, area: Area, e: &Element, rect: (f32, f32, f32, f32), days: &[&crate::weather::DailyForecast], fahrenheit: bool, ink: Rgb, line: Rgb) {
+    use chrono::Datelike;
+    let (x, y, w, h) = rect;
+    let cw = w / days.len() as f32;
+    let today = Local::now().weekday().num_days_from_monday();
+    let smooth = trofeo_lcd::text_style().0 == trofeo_lcd::TextFont::Smooth;
+    let names: Vec<String> = days
+        .iter()
+        .map(|d| {
+            let name = i18n::day_name((d.weekday.num_days_from_monday() + 7 - today) % 7, d.weekday);
+            // only the pixel font needs "Lunedi'"
+            if smooth { name.replace("i'", "\u{ec}") } else { name.to_string() }
+        })
+        .collect();
+    // one size for all the days
+    let ls = names.iter().map(|t| fit_box(t, cw * 0.9, h * 0.24)).min().unwrap_or(1);
+    let hs = days.iter().map(|d| fit_box(&format!("{:.0}", d.temp_max_in(fahrenheit)), cw * 0.35, h * 0.34)).min().unwrap_or(1);
+    let lsz = (hs * 3 / 4).max(1);
+    let (lh, hh, loh) = (Framebuffer::text_height(ls) as f32, Framebuffer::text_height(hs) as f32, Framebuffer::text_height(lsz) as f32);
+    let isz = (cw * 0.46).min(h * 0.58).round() as u32;
+    let gap = h * 0.08;
+    let body = (hh + h * 0.07 + loh).max(isz as f32);
+    let top = y + (h - lh - gap - body).max(0.0) / 2.0;
+    let mid = top + lh + gap + body / 2.0;
+    for (i, (d, name)) in days.iter().zip(&names).enumerate() {
+        let left = x + cw * i as f32;
+        let cx = left + cw / 2.0;
+        centred(fb, area, cx, top + lh / 2.0, name, ink, ls);
+        let (hi, lo) = (d.temp_max_in(fahrenheit), d.temp_min_in(fahrenheit));
+        let tw = temp_width(hi, hs).max(temp_width(lo, lsz));
+        let between = cw * 0.05;
+        let start = cx - (isz as f32 + between + tw) / 2.0;
+        if isz >= 8 {
+            let pic = screen.icon_picture(d.icon, isz, e.light, None);
+            blit(fb, area, start, mid - isz as f32 / 2.0, &pic, 1.0);
+        }
+        let tx = start + isz as f32 + between;
+        let ty = mid - (hh + h * 0.07 + loh) / 2.0;
+        temp(fb, area, tx, ty, hi, hs, ink);
+        temp(fb, area, tx, ty + hh + h * 0.07, lo, lsz, ink);
+        if i > 0 {
+            blend_rect(fb, area, left, y + h * 0.08, 1.0, h * 0.84, line, 0.45);
+        }
+    }
+}
+
 impl FreeScreen {
     /// The picture of an icon, drawn the first time and kept.
     fn icon_picture(&mut self, icon: crate::weather_icon::WeatherIcon, size: u32, light: bool, mono: Option<Rgb>) -> Arc<Picture> {
@@ -128,6 +177,10 @@ impl FreeScreen {
         let dim = muted(ink, 0.45);
         let line = e.color2.unwrap_or_else(|| muted(ink, 0.8));
         let n = days.len() as f32;
+        if e.big && e.shape != SpecShape::Column {
+            draw_big_days(self, fb, area, e, rect, &days, fahrenheit, ink, line);
+            return;
+        }
         if e.shape == SpecShape::Column {
             let rh = h / n;
             for (i, d) in days.iter().enumerate() {

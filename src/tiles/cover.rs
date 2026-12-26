@@ -52,7 +52,8 @@ impl Tex {
 
 /// Reads a picture and scales it so it is `height` pixels tall.
 pub(super) fn load_tex(path: &Path, height: u32) -> Option<Tex> {
-    let img = image::open(path).ok()?.to_rgba8();
+    // (the pictures of some programs have no extension: the content says what they are)
+    let img = image::ImageReader::open(path).ok()?.with_guessed_format().ok()?.decode().ok()?.to_rgba8();
     let (w, h) = img.dimensions();
     if w == 0 || h == 0 {
         return None;

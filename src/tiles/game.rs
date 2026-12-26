@@ -175,6 +175,10 @@ pub struct Settings {
     pub cover: bool,
     /// 0-100: strength of the glow around numbers and lines.
     pub glow: u32,
+    /// Seconds the colours take to go round, where the design can move them (neon); 0 = still.
+    pub flow: u32,
+    /// The color of a bright ground under the sky of the neon design (None = all dark).
+    pub bright: Option<Rgb>,
 }
 
 impl Default for Settings {
@@ -200,6 +204,8 @@ impl Default for Settings {
             music: false,
             cover: true,
             glow: 60,
+            flow: 0,
+            bright: None,
         }
     }
 }
@@ -342,6 +348,12 @@ pub fn parse(file: &ConfigFile) -> anyhow::Result<Settings> {
     if let Some(v) = num("gaming_glow", 0, 100)? {
         s.glow = v;
     }
+    if let Some(v) = num("gaming_flow", 0, 120)? {
+        s.flow = v;
+    }
+    if let Some(v) = file.get("gaming_bright").map(str::trim).filter(|v| !v.is_empty() && !v.eq_ignore_ascii_case("default")) {
+        s.bright = Some(parse_rgb("gaming_bright", v)?);
+    }
     Ok(s)
 }
 
@@ -350,19 +362,44 @@ impl Settings {
         self.font.unwrap_or_else(|| self.layout.default_font())
     }
 
+    /// The color of the bright version, in the design that has one.
+    fn bright(&self) -> Option<Rgb> {
+        self.bright.filter(|_| self.layout == Layout::Neon)
+    }
+
+    /// The dark sky over it, of the same tint: at the top and at the horizon.
+    fn sky(c: Rgb) -> [Rgb; 2] {
+        [lerp_rgb(c, (6, 0, 22), 0.84), lerp_rgb(c, (6, 0, 22), 0.7)]
+    }
+
     /// The accent colours in use (never empty).
     fn accents(&self) -> Vec<Rgb> {
+        if self.bright().is_some() {
+            // light enough to be read on a bright color
+            return match &self.colors {
+                Some(c) if !c.is_empty() => c.iter().map(|c| lerp_rgb(*c, (255, 255, 255), 0.6)).collect(),
+                _ => vec![(0xFF, 0xB8, 0xF2), (0x8C, 0xFB, 0xFF), (0xFF, 0xEE, 0x7A), (0xDC, 0xCE, 0xFF)],
+            };
+        }
         match &self.colors {
             Some(c) if !c.is_empty() => c.clone(),
             _ => self.layout.palette().to_vec(),
         }
     }
 
+    /// Seconds a turn of the moving colours takes, when this design moves them (`bar_animation`
+    /// stops every moving gradient).
+    fn flow_secs(&self) -> Option<f32> {
+        let secs = if self.layout == Layout::Neon { flow_secs(self.flow as f32) } else { 0.0 };
+        (secs > 0.0).then_some(secs)
+    }
+
     /// The tiles-style settings that paint the background.
     fn background(&self) -> tiles::Settings {
+        let own = self.bright().map_or(self.layout.backdrop(), Settings::sky);
         let (mode, colors) = match self.back {
-            Back::Design => (BgMode::Gradient, self.layout.backdrop().to_vec()),
-            Back::Mode(m) => (m, if self.bg_colors.is_empty() { self.layout.backdrop().to_vec() } else { self.bg_colors.clone() }),
+            Back::Design => (BgMode::Gradient, own.to_vec()),
+            Back::Mode(m) => (m, if self.bg_colors.is_empty() { own.to_vec() } else { self.bg_colors.clone() }),
         };
         // the arcade is a plain black screen
         let colors = if self.back == Back::Design && self.layout == Layout::Arcade { vec![(0, 0, 0)] } else { colors };
@@ -417,11 +454,28 @@ struct Scene<'a> {
     hint: String,
     /// Changes every second (blinking things).
     beat: bool,
+    /// How far the moving colours are, 0-1 (`gaming_flow`); None = they are still.
+    phase: Option<f32>,
 }
 
 impl Scene<'_> {
     fn c(&self, i: usize) -> Rgb {
         self.col[i % self.col.len().max(1)]
+    }
+
+    /// The accent `i`; when the colours move, what it has become by now, `along` (0-1 = a whole
+    /// turn) further on: a line painted with a growing `along` shows them travelling.
+    fn moving(&self, i: usize, along: f32) -> Rgb {
+        let Some(phase) = self.phase else { return self.c(i) };
+        let n = self.col.len().max(1);
+        // the four of the design go round by hue: magenta, violet, cyan, yellow
+        const TURN: [usize; 4] = [0, 3, 1, 2];
+        let own = self.s.colors.as_ref().is_none_or(|c| c.is_empty()) && n == 4;
+        let at = if own { TURN.iter().position(|t| *t == i % 4).unwrap_or(0) } else { i % n };
+        let u = (at as f32 / n as f32 + along - phase).rem_euclid(1.0) * n as f32;
+        let k = (u as usize).min(n - 1);
+        let stop = |k: usize| self.col[if own { TURN[k % n] } else { k % n }];
+        lerp_rgb(stop(k), stop(k + 1), u - k as f32)
     }
 
     fn case(&self, s: &str) -> String {
@@ -451,7 +505,7 @@ impl Scene<'_> {
     fn hero_ink(&self, panel: &Panel, base: Rgb) -> Rgb {
         let is_temp = panel.unit.contains('C');
         match panel.hero.trim().parse::<f32>() {
-            Ok(v) if is_temp && v >= self.s.warn_temp as f32 => (255, 90, 90),
+            Ok(v) if is_temp && v >= self.s.warn_temp as f32 => if self.s.bright().is_some() { (255, 150, 140) } else { (255, 90, 90) },
             _ => base,
         }
     }
@@ -532,6 +586,12 @@ pub(super) fn fit_clip(p: &Painter, s: &str, cap: f32, max_w: f32, w: W) -> Stri
 impl Layer {
     /// A straight line with round ends.
     pub(super) fn line(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, thick: f32, rgb: Rgb, alpha: u8) {
+        self.line_by(x0, y0, x1, y1, thick, &|_| rgb, alpha);
+    }
+
+    /// The same with `color(t)`: t = 0-1 along the line.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn line_by(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, thick: f32, color: &dyn Fn(f32) -> Rgb, alpha: u8) {
         let half = thick / 2.0;
         let (bx0, bx1) = ((x0.min(x1) - half - 1.0).floor() as i32, (x0.max(x1) + half + 1.0).ceil() as i32);
         let (by0, by1) = ((y0.min(y1) - half - 1.0).floor() as i32, (y0.max(y1) + half + 1.0).ceil() as i32);
@@ -544,7 +604,7 @@ impl Layer {
                 let d = (fx - (x0 + dx * t)).hypot(fy - (y0 + dy * t));
                 let cov = (half + 0.5 - d).clamp(0.0, 1.0);
                 if cov > 0.0 {
-                    self.over(px, py, rgb, (alpha as f32 * cov).round() as u8);
+                    self.over(px, py, color(t), (alpha as f32 * cov).round() as u8);
                 }
             }
         }
@@ -1104,6 +1164,9 @@ pub struct GameScreen {
     pub redraws: u32,
 }
 
+/// How often the moving colours take a step: few enough not to weigh on the game.
+const FLOW_FPS: f32 = 10.0;
+
 /// Height the cover pictures are scaled to for the info blocks of the designs.
 const COVER_H: u32 = 280;
 
@@ -1126,6 +1189,7 @@ impl GameScreen {
         match s.back {
             Back::Mode(BgMode::Effect) => effect_fps,
             Back::Mode(BgMode::Image) => active_fps,
+            _ if s.flow_secs().is_some() => FLOW_FPS,
             _ => 4.0,
         }
     }
@@ -1184,7 +1248,9 @@ impl GameScreen {
         let song = data.track.clone().filter(|_| s.music && data.track_playing);
         let beat = (secs as u64) % 2 == 0;
         let game_sig = game.map(|g| (g.name.clone(), g.session().as_secs(), g.mem_mb.map(|m| m / 64), g.window, g.playtime_min, g.store, g.fps));
-        let new_sig = format!("{s:?}|{area:?}|{items:?}|{fps:?}|{series:?}|{game_sig:?}|{cover_path:?}|{clock}|{song:?}|{hint}|{:?}|{}", color_mode, s.layout == Layout::Arcade && beat);
+        let step = s.flow_secs().map(|turn| (secs.rem_euclid(turn as f64) * FLOW_FPS as f64) as u32);
+        let phase = step.zip(s.flow_secs()).map(|(step, turn)| step as f32 / FLOW_FPS / turn);
+        let new_sig = format!("{step:?}|{s:?}|{area:?}|{items:?}|{fps:?}|{series:?}|{game_sig:?}|{cover_path:?}|{clock}|{song:?}|{hint}|{:?}|{}", color_mode, s.layout == Layout::Arcade && beat);
         if new_sig != *sig {
             if layer.w != aw as usize || layer.h != ah as usize {
                 *layer = Layer::new(aw, ah);
@@ -1206,6 +1272,7 @@ impl GameScreen {
                 song,
                 hint: hint.to_string(),
                 beat,
+                phase,
             };
             let mut painter = Painter { layer, font: s.font() };
             draw_design(&mut painter, &sc, rect, s.layout);
@@ -1380,10 +1447,12 @@ fn neon_sun(p: &mut Painter, cx: f32, cy: f32, rad: f32, horizon: f32, top_c: Rg
     }
 }
 
-fn neon_grid(p: &mut Painter, r: R, horizon: f32, vx: f32, ch: Rgb, cv: Rgb) {
+/// `ch(t)` and `cv(t)`: the colours of the lines across and of those to the horizon, t = 0-1 from
+/// left to right.
+fn neon_grid(p: &mut Painter, r: R, horizon: f32, vx: f32, floor: (Rgb, Rgb, u8), ch: &dyn Fn(f32) -> Rgb, cv: &dyn Fn(f32) -> Rgb) {
     let (x, y, w, h) = r;
     let bottom = y + h;
-    p.layer.vgrad((x, horizon, w, bottom - horizon), (14, 0, 36), (2, 0, 10), 170);
+    p.layer.vgrad((x, horizon.round(), w, bottom - horizon.round()), floor.0, floor.1, floor.2);
     let spread = w * 0.075;
     for i in -16..=16 {
         let xb = vx + i as f32 * spread;
@@ -1391,32 +1460,70 @@ fn neon_grid(p: &mut Painter, r: R, horizon: f32, vx: f32, ch: Rgb, cv: Rgb) {
             continue;
         }
         let xt = vx + i as f32 * w * 0.004;
-        p.layer.line(xt, horizon, xb, bottom, 1.4, cv, 120);
+        p.layer.line(xt, horizon, xb, bottom, 1.4, cv(((xb - x) / w).clamp(0.0, 1.0)), if floor.2 == 255 { 210 } else { 120 });
     }
     for k in 1..=9 {
         let t = (k as f32 / 9.0).powf(2.2);
         let yy = horizon + t * (bottom - horizon);
-        p.layer.line(x, yy, x + w, yy, 1.5, ch, (40.0 + 110.0 * t) as u8);
+        p.layer.line_by(x, yy, x + w, yy, 1.5, ch, if floor.2 == 255 { 130.0 + 90.0 * t } else { 40.0 + 110.0 * t } as u8);
     }
-    p.layer.line(x, horizon, x + w, horizon, 2.4, cv, 190);
+    p.layer.line_by(x, horizon, x + w, horizon, 2.4, cv, 190);
+}
+
+/// The colours of the neon design that are not accents.
+struct NeonBase {
+    /// Under the grid: top, bottom, how opaque.
+    floor: (Rgb, Rgb, u8),
+    /// The plates behind the readings and the song.
+    plate: (Rgb, u8),
+    /// The glow of the FPS.
+    halo: Rgb,
+    /// How strong the small texts are: labels, readings.
+    small: (u8, u8),
+    /// The empty part of the bars.
+    rest: u8,
+}
+
+impl NeonBase {
+    fn new(bright: Option<Rgb>) -> NeonBase {
+        let Some(c) = bright else {
+            return NeonBase { floor: ((14, 0, 36), (2, 0, 10), 170), plate: ((6, 0, 18), 190), halo: (255, 255, 255), small: (150, 170), rest: 24 };
+        };
+        // the plates are only a little deeper than the background, enough for white to stand out
+        let deep = lerp_rgb(c, (70, 0, 200), 0.4);
+        NeonBase { floor: (lerp_rgb(c, (255, 255, 255), 0.12), lerp_rgb(c, (255, 80, 225), 0.4), 255), plate: (deep, 235), halo: lerp_rgb(deep, (40, 0, 120), 0.5), small: (245, 245), rest: 80 }
+    }
 }
 
 fn draw_neon(p: &mut Painter, sc: &Scene, r: R) {
     let (x, y, w, h) = r;
     let tall = is_tall(r);
-    let (c0, c1, c2, c3) = (sc.c(0), sc.c(1), sc.c(2), sc.c(3));
+    let base = NeonBase::new(sc.s.bright());
+    // still, these are the accents of the design; with `gaming_flow` they go round
+    let (c0, c1, c2, c3) = (sc.moving(0, 0.0), sc.moving(1, 0.0), sc.moving(2, 0.0), sc.moving(3, 0.0));
     let ink = sc.ink;
     let pad = (h.min(w) * 0.045).clamp(10.0, 26.0);
     let hcap = (h.min(w) * 0.04).clamp(11.0, 22.0);
     let horizon = if tall { y + h * 0.31 } else { y + h * 0.64 };
     let rad = if tall { (w * 0.34).min(h * 0.2) } else { (h * 0.40).min(w * 0.16) };
     let (sx, sy) = if tall { (x + w / 2.0, horizon - rad * 0.12) } else { (x + w * 0.27, horizon - rad * 0.1) };
-    neon_sun(p, sx, sy, rad, horizon, c2, c0, sc.glow());
-    neon_grid(p, r, horizon, if tall { x + w / 2.0 } else { x + w * 0.5 }, c1, c0);
+    // (the sun keeps its full colours: the white number stands out on them)
+    let sun = |c: Rgb, full: Rgb| if sc.s.bright().is_some() { lerp_rgb(c, full, 0.75) } else { c };
+    neon_sun(p, sx, sy, rad, horizon, sun(c2, (255, 150, 0)), sun(c0, (255, 30, 140)), sc.glow());
+    if let Some(c) = sc.s.bright() {
+        // the ground goes to the edges of the screen, with lines of the colour of the sky
+        let (lw, lh) = (p.layer.w as f32, p.layer.h as f32);
+        let line = Settings::sky(c)[1];
+        neon_grid(p, (0.0, y, lw, lh - y), horizon, x + w / 2.0, base.floor, &|_| line, &|_| line);
+        p.layer.line_by(0.0, horizon, lw, horizon, 2.4, &|t| sc.moving(0, t * 0.6), 255);
+    } else {
+        neon_grid(p, r, horizon, if tall { x + w / 2.0 } else { x + w * 0.5 }, base.floor, &|t| sc.moving(1, t * 0.6), &|t| sc.moving(0, t * 0.6));
+    }
     // the FPS on the sun
     let val = sc.fps.value();
     let cap = dash::fit_vu(p, &val, "", rad * 0.95, rad * 1.7, W::Medium);
-    glow_txt_c(p, sx, sy + cap * 0.1, &val, cap, W::Medium, (255, 255, 255), sc.glow().max(30));
+    glow_txt_c(p, sx, sy + cap * 0.1, &val, cap, W::Medium, base.halo, sc.glow().max(30));
+    txt_c(p, sx, sy + cap * 0.1, &val, cap, W::Medium, (255, 255, 255), 255);
     let l = (rad * 0.15).clamp(10.0, 24.0);
     txt_c(p, sx, sy - cap * 0.9 - l * 0.4, "FPS", l, W::Medium, (255, 255, 255), 255);
     txt_c(p, sx, sy + cap * 0.1 + l * 2.0, &fps_foot(sc), l, W::Medium, (255, 255, 255), 230);
@@ -1432,7 +1539,7 @@ fn draw_neon(p: &mut Painter, sc: &Scene, r: R) {
             if cx + dw > x + w - pad - w * 0.1 {
                 break;
             }
-            txt(p, cx, hb, &d, hcap * 0.85, W::Regular, ink, 170);
+            txt(p, cx, hb, &d, hcap * 0.85, W::Regular, ink, base.small.1);
             cx += dw + hcap * 1.4;
         }
     }
@@ -1444,7 +1551,7 @@ fn draw_neon(p: &mut Painter, sc: &Scene, r: R) {
     if !tall {
         let sx0 = x + pad;
         for (i, (label, v)) in [("AVG", sc.fps.avg), ("MIN", sc.fps.min), ("MAX", sc.fps.max)].into_iter().enumerate() {
-            mini_stat(p, sx0, y + h * 0.16 + i as f32 * h * 0.165, label, &opt_i(v), hcap * 1.25, ink, 150);
+            mini_stat(p, sx0, y + h * 0.16 + i as f32 * h * 0.165, label, &opt_i(v), hcap * 1.25, ink, base.small.0);
         }
     }
     // the song that plays: on the grid, under the sun (at the bottom of a tall screen)
@@ -1453,8 +1560,8 @@ fn draw_neon(p: &mut Painter, sc: &Scene, r: R) {
         let sh = if tall { hcap * 4.0 } else { h * 0.17 };
         song_room = sh + pad * 0.6;
         let rect = (x + pad, y + h - pad - sh, if tall { w - 2.0 * pad } else { w * 0.5 - pad }, sh);
-        p.layer.fill_rrect_solid((rect.0.round(), rect.1.round(), rect.2.round(), rect.3.round()), 12.0, (6, 0, 18), 190);
-        p.layer.stroke_rrect(rect, 12.0, 2.0, c3, 230);
+        p.layer.fill_rrect_solid((rect.0.round(), rect.1.round(), rect.2.round(), rect.3.round()), 12.0, base.plate.0, base.plate.1);
+        p.layer.stroke_rrect_by(rect, 12.0, 2.0, &|t| sc.moving(3, t * 0.4), 230);
         let (inx, room) = (rect.0 + sh * 0.3, rect.2 - sh * 0.6);
         let (cap, base) = (sh * 0.36, rect.1 + sh * 0.68);
         // the title may take it all but a third, kept for the artist
@@ -1474,22 +1581,24 @@ fn draw_neon(p: &mut Painter, sc: &Scene, r: R) {
     let gap = pad * 0.6;
     let ph = (zone.3 - gap * (n as f32 - 1.0)) / n as f32;
     for (i, panel) in sc.items.iter().enumerate() {
-        let col = [c1, c0, c2, c3][i % 4];
+        let accent = [1, 0, 2, 3][i % 4];
+        let col = sc.moving(accent, 0.0);
+        let along = |t: f32| sc.moving(accent, t * 0.4);
         let rect = (zone.0, zone.1 + i as f32 * (ph + gap), zone.2, ph);
-        p.layer.fill_rrect_solid((rect.0.round(), rect.1.round(), rect.2.round(), rect.3.round()), 12.0, (6, 0, 18), 190);
+        p.layer.fill_rrect_solid((rect.0.round(), rect.1.round(), rect.2.round(), rect.3.round()), 12.0, base.plate.0, base.plate.1);
         if sc.glow() > 0 {
-            p.layer.stroke_rrect((rect.0 - 2.0, rect.1 - 2.0, rect.2 + 4.0, rect.3 + 4.0), 14.0, 4.0, col, (34.0 * sc.glow() as f32 / 100.0) as u8);
+            p.layer.stroke_rrect_by((rect.0 - 2.0, rect.1 - 2.0, rect.2 + 4.0, rect.3 + 4.0), 14.0, 4.0, &along, (34.0 * sc.glow() as f32 / 100.0) as u8);
         }
-        p.layer.stroke_rrect(rect, 12.0, 2.0, col, 230);
+        p.layer.stroke_rrect_by(rect, 12.0, 2.0, &along, 230);
         let t = (ph * 0.2).clamp(10.0, 19.0);
         let inx = rect.0 + ph * 0.28;
         txt(p, inx, rect.1 + ph * 0.36, &panel.title, t * 1.15, W::Medium, col, 255);
         let sts: Vec<String> = sc.stats(panel).iter().take(2).map(|st| format!("{} {} {}", st.label, st.value, st.unit)).collect();
-        txt(p, inx, rect.1 + ph * 0.72, sts.join("   ").trim(), t * 0.82, W::Regular, ink, 170);
+        txt(p, inx, rect.1 + ph * 0.72, sts.join("   ").trim(), t * 0.82, W::Regular, ink, base.small.1);
         let vcap = dash::fit_vu(p, &panel.hero, &panel.unit, (ph * 0.44).clamp(14.0, 60.0), rect.2 * 0.34, W::Medium);
         let vw = dash::vu_width(p, &panel.hero, &panel.unit, vcap, W::Medium);
-        dash::value_unit(p, rect.0 + rect.2 - ph * 0.28 - vw, rect.1 + ph * 0.5 + vcap * 0.4, &panel.hero, &panel.unit, vcap, W::Medium, sc.hero_ink(panel, (255, 255, 255)), 255, 170);
-        bar(p, (rect.0 + ph * 0.28, rect.1 + ph - ph * 0.14, rect.2 - ph * 0.56, 4.0), panel.frac.unwrap_or(0.0), col, lerp_rgb(col, (255, 255, 255), 0.4), (ink, 24));
+        dash::value_unit(p, rect.0 + rect.2 - ph * 0.28 - vw, rect.1 + ph * 0.5 + vcap * 0.4, &panel.hero, &panel.unit, vcap, W::Medium, sc.hero_ink(panel, (255, 255, 255)), 255, base.small.1);
+        bar(p, (rect.0 + ph * 0.28, rect.1 + ph - ph * 0.14, rect.2 - ph * 0.56, 4.0), panel.frac.unwrap_or(0.0), col, lerp_rgb(along(0.6), (255, 255, 255), 0.4), (ink, base.rest));
     }
 }
 

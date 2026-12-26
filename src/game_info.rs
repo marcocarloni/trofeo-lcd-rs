@@ -22,6 +22,7 @@ use sysinfo::{Pid, System};
 pub enum Store {
     Steam,
     Epic,
+    BattleNet,
     Gog,
     Xbox,
     Other,
@@ -32,6 +33,7 @@ impl Store {
         match self {
             Store::Steam => Some("Steam"),
             Store::Epic => Some("Epic Games"),
+            Store::BattleNet => Some("Battle.net"),
             Store::Gog => Some("GOG"),
             Store::Xbox => Some("Xbox"),
             Store::Other => None,
@@ -197,7 +199,14 @@ fn resolve(win: &WindowInfo, steam: Option<&Library>) -> Resolved {
     } else if lower.contains("/xboxgames/") {
         (Store::Xbox, None)
     } else {
-        (Store::Other, None)
+        // what the stores leave in the folder of a game, wherever it is
+        use trofeo_lcd::profiles::{battlenet_folder, epic_folder};
+        let name = |d: std::path::PathBuf| d.file_name().map(|n| n.to_string_lossy().to_string());
+        match (epic_folder(&win.exe), battlenet_folder(&win.exe)) {
+            (Some(d), _) => (Store::Epic, name(d)),
+            (_, Some(d)) => (Store::BattleNet, name(d)),
+            _ => (Store::Other, None),
+        }
     };
     let title = win.title.trim();
     let title_ok = title.chars().count() >= 2 && title.chars().count() <= 60 && !title.eq_ignore_ascii_case("program manager");
@@ -324,6 +333,13 @@ mod tests {
         assert_eq!((r.name.as_str(), r.store), ("Fortnite", Store::Epic));
         let r = resolve(&win("C:/GOG Galaxy/Games/Cyberpunk 2077/bin/x64/Cyberpunk2077.exe", "Cyberpunk 2077 (C) 2020 by CD Projekt RED"), None);
         assert_eq!((r.name.as_str(), r.store), ("Cyberpunk 2077", Store::Gog));
+        // a Battle.net game, by the file in its folder
+        let dir = std::env::temp_dir().join(format!("trofeo_bnet_{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("Card Tavern/_retail_")).unwrap();
+        std::fs::write(dir.join("Card Tavern/.product.db"), "").unwrap();
+        let r = resolve(&win(&dir.join("Card Tavern/_retail_/cards.exe").to_string_lossy(), "Cards"), None);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!((r.name.as_str(), r.store, r.store.label()), ("Card Tavern", Store::BattleNet, Some("Battle.net")));
         // anything else: the title of the window, then the exe
         let r = resolve(&win("D:/Games/Doom/doom.exe", "DOOM Eternal"), None);
         assert_eq!((r.name.as_str(), r.store), ("DOOM Eternal", Store::Other));

@@ -424,6 +424,26 @@ pub fn weekday_short(w: Weekday) -> &'static str {
     }
 }
 
+/// The name of a day of the forecast: "Today", "Tomorrow" (`ahead` = 0, 1), else the weekday.
+pub fn day_name(ahead: u32, w: Weekday) -> &'static str {
+    let i = wd_index(w);
+    let (today, tomorrow, days) = match language() {
+        Lang::En => ("Today", "Tomorrow", ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]),
+        Lang::It => ("Oggi", "Domani", IT_WEEKDAYS),
+        Lang::De => ("Heute", "Morgen", DE_WEEKDAYS),
+        Lang::Es => ("Hoy", "Manana", ES_WEEKDAYS),
+        Lang::Fr => ("Auj.", "Demain", FR_WEEKDAYS),
+        Lang::Pt => ("Hoje", "Amanha", PT_WEEKDAYS),
+        Lang::Ua => ("Сьогодні", "Завтра", UA_WEEKDAYS),
+        Lang::Ru => ("Сегодня", "Завтра", RU_WEEKDAYS),
+    };
+    match ahead {
+        0 => today,
+        1 => tomorrow,
+        _ => days[i],
+    }
+}
+
 /// "21 September 2026" / "21 Settembre 2026" / "21 September 2026" (DE) / ...
 pub fn day_month_year(now: &DateTime<Local>) -> String {
     match language() {
@@ -500,6 +520,9 @@ mod tests {
                 let short = weekday_short(w);
                 assert!(drawable(short), "{lang:?} weekday_short({w:?}) = {short:?} has a letter the font can't render");
                 assert!(!short.is_empty(), "{lang:?} weekday_short({w:?}) is empty");
+                let names: Vec<&str> = (0..3).map(|ahead| day_name(ahead, w)).collect();
+                assert!(names.iter().all(|n| !n.is_empty() && drawable(n)), "{lang:?} day_name: {names:?}");
+                assert!(names[0] != names[1] && names[1] != names[2], "{lang:?} day_name: {names:?}");
             }
             for month in 1..=12u32 {
                 let dt = Local.with_ymd_and_hms(2026, month, 15, 12, 0, 0).single().unwrap();

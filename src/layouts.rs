@@ -193,6 +193,20 @@ pub const LAYOUTS: &[LayoutDef] = &[
         rows: &[],
     },
     LayoutDef {
+        name: "epic",
+        description: "The same cover flow with the games of the Epic Games launcher (see `epic_games`)",
+        standard: false,
+        cols: 1,
+        rows: &[],
+    },
+    LayoutDef {
+        name: "battlenet",
+        description: "The same cover flow with the installed games of Battle.net",
+        standard: false,
+        cols: 1,
+        rows: &[],
+    },
+    LayoutDef {
         name: "frame",
         description: "Digital picture frame: a collage of the pictures of a folder (`frame_folder`), with system info at the sides",
         standard: false,

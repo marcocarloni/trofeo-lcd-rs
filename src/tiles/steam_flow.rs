@@ -63,6 +63,8 @@ pub struct Settings {
     pub clock: bool,
     /// Leave out the games Steam has no cover for.
     pub only_covers: bool,
+    /// The other stores (the `epic` and `battlenet` screens look like this one).
+    pub stores: stores::Options,
 }
 
 impl Default for Settings {
@@ -83,6 +85,7 @@ impl Default for Settings {
             details: true,
             clock: true,
             only_covers: false,
+            stores: stores::Options::default(),
         }
     }
 }
@@ -95,6 +98,14 @@ pub fn parse(file: &ConfigFile) -> anyhow::Result<Settings> {
             s.path = Some(PathBuf::from(v));
         }
     }
+    let folder = |key: &str| file.get(key).map(str::trim).filter(|v| !v.is_empty()).map(PathBuf::from);
+    s.stores.epic_path = folder("epic_path");
+    s.stores.battlenet_path = folder("battlenet_path");
+    s.stores.epic_owned = match file.get("epic_games").unwrap_or("installed").trim().to_ascii_lowercase().as_str() {
+        "installed" | "installati" => false,
+        "owned" | "all" | "posseduti" => true,
+        other => anyhow::bail!("epic_games: '{other}' not valid (installed | owned)"),
+    };
     let num = |key: &str, lo: u32, hi: u32| -> anyhow::Result<Option<u32>> {
         match file.get_u32(key).map_err(|e| anyhow::anyhow!(e))? {
             None => Ok(None),
@@ -161,6 +172,7 @@ pub fn parse(file: &ConfigFile) -> anyhow::Result<Settings> {
 use super::cover::{self, Tex};
 use crate::game_info;
 use crate::steam::{CoverKind, Library, SteamGame};
+use crate::stores::{self, Shop};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -244,11 +256,21 @@ fn wrap_lines(p: &Painter, text: &str, cap: f32, max_w: f32, w: W) -> Vec<String
     }
 }
 
-/// The picture of one game, `CARD_W` x `CARD_H`: its box art, a banner on a coloured card, or a
+/// The width of the cards of a store, `CARD_H` tall: Epic and Battle.net have box art of 3:4.
+fn card_width(shop: Shop) -> u32 {
+    if shop == Shop::Steam { CARD_W } else { CARD_H * 3 / 4 }
+}
+
+/// Covers on each side of the middle one (none when there is only one game).
+fn on_each_side(s: &Settings, n: usize) -> i64 {
+    if n < 2 { 0 } else { (s.side as usize).min((n - 1) / 2 + 1) as i64 }
+}
+
+/// The picture of one game, `card_w` x `CARD_H`: its box art, a banner on a coloured card, or a
 /// card drawn with the name when Steam has no picture for it.
-fn make_card(game: &SteamGame, art: Option<(&Tex, CoverKind)>) -> Tex {
-    let (w, h) = (CARD_W as f32, CARD_H as f32);
-    let mut layer = Layer::new(CARD_W, CARD_H);
+fn make_card(game: &SteamGame, art: Option<(&Tex, CoverKind)>, card_w: u32) -> Tex {
+    let (w, h) = (card_w as f32, CARD_H as f32);
+    let mut layer = Layer::new(card_w, CARD_H);
     let hue = (mix32(game.appid) % 360) as f32;
     let base = hsv(hue, 0.55, 0.55);
     let dark = hsv(hue, 0.7, 0.14);
@@ -365,12 +387,24 @@ pub struct SteamScreen {
     cards: HashMap<u32, Tex>,
     /// The blurred cover behind everything: (what it shows, the picture).
     blur: Option<(String, Framebuffer)>,
+    /// Whose games these are.
+    shop: Shop,
     pub redraws: u32,
 }
 
 impl SteamScreen {
     pub fn new() -> Self {
-        SteamScreen { started: std::time::Instant::now(), layer: Layer::new(1, 1), sig: String::new(), bg: TilesScreen::new(), cards: HashMap::new(), blur: None, redraws: 0 }
+        SteamScreen { started: std::time::Instant::now(), layer: Layer::new(1, 1), sig: String::new(), bg: TilesScreen::new(), cards: HashMap::new(), blur: None, shop: Shop::Steam, redraws: 0 }
+    }
+
+    /// Shows the games of `shop` from now on.
+    pub fn show(&mut self, shop: Shop) {
+        if shop != self.shop {
+            self.shop = shop;
+            self.cards.clear();
+            self.sig.clear();
+            self.blur = None;
+        }
     }
 
     /// Frames per second wanted now: smooth while the row slides, a few while it rests (more when
@@ -397,14 +431,14 @@ impl SteamScreen {
             return Tex { w: t.w, h: t.h, px: t.px.clone() };
         }
         if !*budget {
-            return make_card(g, None);
+            return make_card(g, None, card_width(self.shop));
         }
         *budget = false;
         let art = g.cover.as_ref().and_then(|c| {
             let height = if c.kind == CoverKind::Portrait { CARD_H } else { 260 };
             cover::load_tex(&c.path, height).map(|t| (t, c.kind))
         });
-        let tex = make_card(g, art.as_ref().map(|(t, k)| (t, *k)));
+        let tex = make_card(g, art.as_ref().map(|(t, k)| (t, *k)), card_width(self.shop));
         // keep a few: the ones around the middle are asked for again at once
         if self.cards.len() >= 24 {
             self.cards.clear();
@@ -497,7 +531,7 @@ impl SteamScreen {
         let mut budget = true;
         let preview = env.secs.is_some();
         // read the pictures around the middle (one per frame)
-        let side = (s.side as usize).min(n.saturating_sub(1) / 2 + 1) as i64;
+        let side = on_each_side(s, n);
         let mut visible: Vec<(i64, Tex)> = Vec::new();
         if n > 0 {
             let (lo, hi) = (cpos.floor() as i64 - side - 1, cpos.ceil() as i64 + side + 1);
@@ -524,7 +558,7 @@ impl SteamScreen {
                 self.layer.clear();
             }
             let mut painter = Painter { layer: &mut self.layer, font: FontStyle::Smooth };
-            draw_flow(&mut painter, rect, &visible, &games, cpos, s, &clock, lib.is_some(), now.timestamp().max(0) as u64);
+            draw_flow(&mut painter, rect, &visible, &games, cpos, s, &clock, self.shop, lib.is_some(), now.timestamp().max(0) as u64);
             self.sig = sig;
             self.redraws += 1;
         }
@@ -533,7 +567,7 @@ impl SteamScreen {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn draw_flow(p: &mut Painter, rect: (f32, f32, f32, f32), visible: &[(i64, Tex)], games: &[&SteamGame], cpos: f32, s: &Settings, clock: &str, has_steam: bool, now: u64) {
+fn draw_flow(p: &mut Painter, rect: (f32, f32, f32, f32), visible: &[(i64, Tex)], games: &[&SteamGame], cpos: f32, s: &Settings, clock: &str, shop: Shop, has_store: bool, now: u64) {
     let (x, y, w, h) = rect;
     let ink = (0xF2, 0xF4, 0xFA);
     let tall = h > w * 1.1;
@@ -542,28 +576,29 @@ fn draw_flow(p: &mut Painter, rect: (f32, f32, f32, f32), visible: &[(i64, Tex)]
         txt_r_flow(p, x + w - 6.0, y + hcap + 4.0, clock, hcap, W::Medium, ink, 220);
     }
     if games.is_empty() {
-        let msg = if has_steam { "No installed Steam games found" } else { "Steam was not found on this computer" };
+        let name = shop.name();
+        let msg = &if has_store { format!("No installed {name} games found") } else { format!("{name} was not found on this computer") };
         let cap = (h.min(w) * 0.07).clamp(12.0, 34.0);
         let cx = x + w / 2.0;
         let wd = p.width(msg, cap, W::Medium);
         p.text(cx - wd / 2.0, y + h / 2.0, msg, cap, W::Medium, ink, 230);
-        let hint = "Set steam_path in the settings if Steam is somewhere else";
+        let hint = &format!("Set {} in the settings if {name} is somewhere else", shop.path_key());
         let hc = cap * 0.55;
         let hw = p.width(hint, hc, W::Regular);
         p.text(cx - hw / 2.0, y + h / 2.0 + cap * 1.6, hint, hc, W::Regular, ink, 150);
         return;
     }
-    p.text(x + 6.0, y + hcap + 4.0, &format!("STEAM   {} games", games.len()), hcap * 0.9, W::Medium, ink, 150);
+    p.text(x + 6.0, y + hcap + 4.0, &format!("{}   {} game{}", shop.name().to_uppercase(), games.len(), if games.len() == 1 { "" } else { "s" }), hcap * 0.9, W::Medium, ink, 150);
     // geometry
     let hc = if tall { (h * 0.34).min(w * 0.87) } else { h * 0.6 };
-    let wc = hc * CARD_W as f32 / CARD_H as f32;
+    let wc = hc * card_width(shop) as f32 / CARD_H as f32;
     let floor_y = y + if tall { h * 0.5 + hc * 0.5 } else { h * 0.73 };
     let cx = x + w / 2.0;
     let dist = wc * 3.2;
     let tilt = (s.tilt as f32).to_radians();
     let gap_c = wc * if tall { 0.68 } else { 1.0 };
     let gap_s = wc * if tall { 0.26 } else { 0.55 };
-    let side = (s.side as usize).min(games.len().saturating_sub(1) / 2 + 1) as i64;
+    let side = on_each_side(s, games.len());
     let mut order: Vec<&(i64, Tex)> = visible.iter().collect();
     order.sort_by(|a, b| (b.0 as f32 - cpos).abs().partial_cmp(&(a.0 as f32 - cpos).abs()).unwrap_or(std::cmp::Ordering::Equal));
     let refl_len = hc * 0.36;

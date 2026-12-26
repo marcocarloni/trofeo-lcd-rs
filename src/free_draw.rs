@@ -130,7 +130,8 @@ impl FreeScreen {
             }
         };
         let text_color = opts().text_color.unwrap_or((0xF0, 0xF0, 0xF0));
-        for e in &layout.elements {
+        let has_song = wd.track.as_ref().is_some_and(|(title, _)| !title.trim().is_empty());
+        for e in layout.elements.iter().filter(|e| e.when.shows(has_song)) {
             self.element(fb, area, e, wd, color_mode, text_color);
         }
     }
@@ -688,11 +689,56 @@ mod tests {
         assert_eq!(px(5, 5), (0x10, 0x20, 0x30), "the rect");
         assert_eq!(px(100, 130), (0xFF, 0x00, 0x00), "the bar's fill (37% of 50% of the width = x 96..)");
         assert_ne!(px(500, 130), (0x10, 0x20, 0x30), "the track of the bar");
+        // one thing with a song and another without
+        let f = free::parse("rect x=0 y=0 w=50 h=100 color=#FF0000 when=song\nrect x=50 y=0 w=50 h=100 color=#FF0000 when=no_song\n").unwrap();
+        free::save(&dir, "either", &f).unwrap();
+        for (song, want) in [(Some("Title"), (0xFF, 0)), (Some(" "), (0, 0xFF)), (None, (0, 0xFF))] {
+            let mut fb = Framebuffer::new(trofeo_lcd::Resolution::new(960, 240));
+            let wd = layouts::WidgetData { track: song.map(|t| (t.to_string(), String::new())), ..data() };
+            screen.draw(&mut fb, (0, 0, 960, 240), "either", &wd, ColorMode::Default);
+            let b = fb.as_bytes();
+            assert_eq!((b[(100 * 960 + 100) * 3], b[(100 * 960 + 800) * 3]), want, "{song:?}");
+        }
         let mut fb2 = Framebuffer::new(trofeo_lcd::Resolution::new(960, 240));
         screen.draw(&mut fb2, (0, 0, 960, 240), "broken", &data(), ColorMode::Default);
         assert!(fb2.as_bytes_mut().iter().any(|b| *b != 0), "the error is written on the screen");
         free::set_dir(None);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_big_forecast_stays_in_its_box_and_needs_the_weather() {
+        let f = free::parse("forecast x=25 y=25 w=50 h=50 days=3 big=true font=smooth color=#FFFFFF").unwrap();
+        let area = (0, 0, 800, 400);
+        let mut s = FreeScreen::new();
+        let mut draw = |weather: Option<crate::weather::WeatherSnapshot>| {
+            let mut fb = Framebuffer::new(trofeo_lcd::Resolution::new(800, 400));
+            s.element(&mut fb, area, &f.elements[0], &layouts::WidgetData { weather, ..data() }, ColorMode::Default, (255, 255, 255));
+            (0..800 * 400).filter(|i| fb.as_bytes()[i * 3..i * 3 + 3].iter().any(|b| *b != 0)).map(|i| (i % 800, i / 800)).collect::<Vec<_>>()
+        };
+        use chrono::Datelike;
+        let today = Local::now().date_naive();
+        let day = |i: i64, hi: f32, lo: f32| crate::weather::DailyForecast {
+            weekday: (today + chrono::Duration::days(i)).weekday(),
+            icon: crate::weather_icon::WeatherIcon::Rain,
+            temp_max_c: hi,
+            temp_min_c: lo,
+            precip_prob: None,
+        };
+        let weather = crate::weather::WeatherSnapshot {
+            temp_c: 1.0,
+            humidity: None,
+            code: 0,
+            icon: crate::weather_icon::WeatherIcon::Clear,
+            city: None,
+            forecast: vec![day(0, 11.0, 4.0), day(1, -12.0, -18.0), day(2, 38.0, 25.0), day(3, 1.0, 1.0)],
+        };
+        let px = draw(Some(weather));
+        assert!(px.iter().all(|(x, y)| (200..600).contains(x) && (100..300).contains(y)), "nothing outside the box");
+        for col in 0..3 {
+            assert!(px.iter().filter(|(x, _)| (*x - 200) * 3 / 400 == col).count() > 500, "day {col}");
+        }
+        assert!(draw(None).is_empty());
     }
 
     #[test]

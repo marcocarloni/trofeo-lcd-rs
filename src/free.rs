@@ -247,6 +247,21 @@ name_enum! {
     SpecBand { All = "all", Bass = "bass", Mid = "mid", Treble = "treble" }
 }
 
+name_enum! {
+    /// When an element is drawn: always, only while the player reports a track, or only while it
+    /// does not (so that something else can take the room of the song).
+    When { Always = "always", Song = "song", NoSong = "no_song" }
+}
+impl When {
+    pub fn shows(self, has_song: bool) -> bool {
+        match self {
+            When::Always => true,
+            When::Song => has_song,
+            When::NoSong => !has_song,
+        }
+    }
+}
+
 pub type Rgb = (u8, u8, u8);
 
 #[derive(Clone, Debug, PartialEq)]
@@ -313,6 +328,10 @@ pub struct Element {
     pub days: u32,
     /// Forecast: the first day shown, 0 = today, 1 = tomorrow.
     pub from: u32,
+    /// Forecast in a row: big texts, the temperatures beside the icon, "Today" and "Tomorrow".
+    pub big: bool,
+    /// When it is drawn.
+    pub when: When,
     /// Weather and forecast: the icons for a light page (darker clouds).
     pub light: bool,
     /// Bar: filled from the right end.
@@ -378,6 +397,8 @@ impl Element {
             radius: 0.0,
             days: 5,
             from: 0,
+            big: false,
+            when: When::Always,
             light: false,
             reverse: false,
             object: CozyObject::Fire,
@@ -555,6 +576,8 @@ fn parse_line(line: &str) -> Result<Element, String> {
             "radius" => e.radius = number(&k, v, 0.0, 50.0)?,
             "days" => e.days = number(&k, v, 1.0, 7.0)? as u32,
             "from" => e.from = number(&k, v, 0.0, 6.0)? as u32,
+            "big" => e.big = boolean(&k, v)?,
+            "when" => e.when = When::parse(&v.to_ascii_lowercase()).ok_or_else(|| format!("when: '{v}' is not one of {}", When::NAMES.trim_end_matches(" | ")))?,
             "light" => e.light = boolean(&k, v)?,
             "reverse" => e.reverse = boolean(&k, v)?,
             "object" => e.object = CozyObject::parse(&v.to_ascii_lowercase()).ok_or_else(|| format!("object: '{v}' is not one of {}", CozyObject::NAMES.trim_end_matches(" | ")))?,
@@ -709,6 +732,12 @@ pub fn render_element(e: &Element) -> String {
         if e.shape != d.shape {
             s.push_str(&format!(" shape={}", e.shape.name()));
         }
+        if e.big {
+            s.push_str(" big=true");
+        }
+    }
+    if e.when != When::Always {
+        s.push_str(&format!(" when={}", e.when.name()));
     }
     if matches!(e.kind, Kind::Weather | Kind::Forecast) && e.light {
         s.push_str(" light=true");
@@ -964,6 +993,12 @@ mod tests {
         let again = parse(&render("t", &f)).unwrap();
         assert_eq!(again, f);
         assert!(parse("forecast x=1 y=1 days=9").is_err());
+        // with and without a song
+        let f = parse("forecast x=1 y=1 w=30 h=40 days=3 big=true when=no_song\ntext x=1 y=1 text=\"{song_title}\" when=song\nbar x=1 y=1 value=cpu\n").unwrap();
+        assert_eq!(f.elements.iter().map(|e| (e.big, e.when)).collect::<Vec<_>>(), vec![(true, When::NoSong), (false, When::Song), (false, When::Always)]);
+        assert_eq!(parse(&render("t", &f)).unwrap(), f);
+        assert!(parse("text x=1 y=1 text=a when=never").is_err());
+        assert_eq!([When::Always, When::Song, When::NoSong].map(|w| (w.shows(true), w.shows(false))), [(true, true), (true, false), (false, true)]);
         assert!(parse("rect x=1 y=1 radius=80").is_err());
     }
 
