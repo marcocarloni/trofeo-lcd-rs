@@ -165,7 +165,7 @@ pub const DASH_PALETTES: &[&str] = &[
     "violet", "crimson", "snow", "lagoon", "deep", "tropical", "midnight", "dusk", "ember", "mint", "rose", "slate",
 ];
 pub const MUSIC_LAYOUTS: &[&str] = &["classic", "vinyl", "poster", "minimal", "radial", "equalizer", "wave", "cassette", "vu"];
-pub const GAMING_LAYOUTS: &[&str] = &["classic", "arena", "zen", "cockpit", "tactical", "neon", "telemetry", "quest", "arcade"];
+pub const GAMING_LAYOUTS: &[&str] = &["classic", "arena", "zen", "cockpit", "tactical", "neon", "telemetry", "quest", "arcade", "night"];
 pub const GAMING_BG: &[&str] = &["design", "global", "color", "gradient", "effect", "image"];
 pub const STEAM_BG: &[&str] = &["blur", "global", "color", "gradient", "effect", "image"];
 pub const GAMING_ITEMS: &[&str] = &["cpu", "gpu", "ram", "fans", "net", "disk"];
@@ -621,8 +621,8 @@ pub fn fields() -> Vec<Field> {
         .def("arena")
         .group("design")
         .help(
-            "arena = elegant cards with a big FPS; zen = minimal; cockpit = racing dials; tactical = HUD with brackets; neon = synthwave; telemetry = engineer's charts; quest = RPG panels; arcade = pixel retro; classic = the old big squares",
-            "arena = card eleganti con FPS grandi; zen = minimale; cockpit = quadranti da corsa; tactical = HUD con riquadri; neon = synthwave; telemetry = grafici da ingegnere; quest = pannelli RPG; arcade = retro a pixel; classic = i vecchi quadrati grandi",
+            "arena = elegant cards with a big FPS; zen = minimal; cockpit = racing dials; tactical = HUD with brackets; neon = synthwave; telemetry = engineer's charts; quest = RPG panels; arcade = pixel retro; classic = the old big squares; night = synthwave at night, with bars sliced like the sun",
+            "arena = card eleganti con FPS grandi; zen = minimale; cockpit = quadranti da corsa; tactical = HUD con riquadri; neon = synthwave; telemetry = grafici da ingegnere; quest = pannelli RPG; arcade = retro a pixel; classic = i vecchi quadrati grandi; night = synthwave di notte, con barre a fette come il sole",
         ));
     add(Field::new("gaming_items", "gaming", "Readings shown", "Letture mostrate", Multi(GAMING_ITEMS))
         .def("gpu, cpu, ram")
@@ -643,8 +643,8 @@ pub fn fields() -> Vec<Field> {
     add(Field::new("gaming_flow", "gaming", "Moving colors: seconds per turn", "Colori in movimento: secondi a giro", int(0, 120))
         .def("0")
         .group("design")
-        .when("gaming_layout", &["neon"])
-        .help("The colors of the neon design flow into each other; 0 = still", "I colori del design neon scorrono uno nell'altro; 0 = fermi"));
+        .when("gaming_layout", &["neon", "night"])
+        .help("The colors of the neon and night designs flow into each other; 0 = still", "I colori dei design neon e night scorrono uno nell'altro; 0 = fermi"));
     add(Field::new("gaming_bright", "gaming", "Bright ground: its color", "Terra chiara: il suo colore", Color)
         .group("design")
         .when("gaming_layout", &["neon"])
@@ -676,8 +676,8 @@ pub fn fields() -> Vec<Field> {
     add(Field::new("gaming_music", "gaming", "The song playing", "Il brano in riproduzione", Bool)
         .def("false")
         .group("game")
-        .when("gaming_layout", &["neon"])
-        .help("Title and artist while music plays (neon design)", "Titolo e artista mentre la musica suona (design neon)"));
+        .when("gaming_layout", &["neon", "night"])
+        .help("Title and artist while music plays (neon and night designs)", "Titolo e artista mentre la musica suona (design neon e night)"));
     add(Field::new("leds_gaming", "gaming", "LEDs of the PC: colors with this screen", "LED del PC: colori con questa schermata", ColorList)
         .group("game")
         .help(

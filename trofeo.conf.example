@@ -266,12 +266,13 @@ language = en
 # gaming_hold = 5               # seconds the dashboard stays after the GPU drops (0-120)
 
 # --- Gaming screen: what is shown while a game runs ----------------------------------
-# Eight designs, or the old big squares. Every option can also be set in the settings editor (section "Gaming screen").
-# gaming_layout = arena         # classic | arena | zen | cockpit | tactical | neon | telemetry | quest | arcade
+# Nine designs, or the old big squares. Every option can also be set in the settings editor (section "Gaming screen").
+# gaming_layout = arena         # classic | arena | zen | cockpit | tactical | neon | telemetry | quest | arcade | night
 #   arena      elegant cards: big FPS, rings for GPU / CPU / RAM        zen        minimal, the FPS over a soft graph
 #   cockpit    racing dials, the FPS in the big one                     tactical   HUD with brackets and segmented bars
 #   neon       synthwave sun and grid                                    telemetry  an engineer's chart of the FPS
 #   quest      RPG panels: the game's cover or initial, HP / MP bars     arcade     pixel font, CREDIT 01 and a hi-score
+#   night      synthwave at night: bars of the colors of the sun, sliced like it
 # gaming_items = gpu, cpu, ram  # 1-4 of cpu, gpu, ram, fans, net, disk (the first gets the most room)
 # gaming_hero = load            # load | temp: the big number of CPU and GPU
 # gaming_graph = true           # the graph of the FPS, in the designs that have one
@@ -279,7 +280,7 @@ language = en
 # gaming_fps_max = 144          # FPS at the end of the gauges (30-1000): your monitor's refresh rate
 # gaming_warn_temp = 80         # temperature (C) that turns red (50-110)
 # gaming_glow = 60              # glow around numbers and lines (0-100)
-# gaming_flow = 0               # seconds the colors take to go round (neon design; 0 = still)
+# gaming_flow = 0               # seconds the colors take to go round (neon and night designs; 0 = still)
 # gaming_bright = #A24BFF       # neon design: a bright ground of this color under a dark sky (default: all dark)
 # The game: its name comes from the program in the foreground (and from your Steam library for Steam games).
 # gaming_info = true            # show the name and the facts below

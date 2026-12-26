@@ -23,6 +23,8 @@ pub enum Weight {
     Light,
     Regular,
     Medium,
+    /// Handwriting, from the fonts of Windows (elsewhere the same as `Medium`).
+    Script,
 }
 
 static LIGHT: &[u8] = include_bytes!("../assets/Poppins-Light-subset.ttf");
@@ -65,8 +67,21 @@ fn font(w: Weight) -> (&'static Font, &'static Font) {
     match w {
         Weight::Light => (&f.light, &f.cyr_light),
         Weight::Regular => (&f.regular, &f.cyr_regular),
-        Weight::Medium => (&f.medium, &f.cyr_medium),
+        Weight::Medium | Weight::Script => (&f.medium, &f.cyr_medium),
     }
+}
+
+/// Segoe Script, that comes with Windows: read from there, never shipped with the program.
+fn script() -> Option<&'static Font> {
+    static F: OnceLock<Option<Font>> = OnceLock::new();
+    F.get_or_init(|| {
+        let dir = std::path::PathBuf::from(std::env::var_os("SystemRoot")?).join("Fonts");
+        ["segoescb.ttf", "segoesc.ttf"].iter().find_map(|name| {
+            let data = std::fs::read(dir.join(name)).ok()?;
+            Font::from_bytes(data, FontSettings::default()).ok()
+        })
+    })
+    .as_ref()
 }
 
 struct Glyph {
@@ -87,6 +102,11 @@ thread_local! {
 /// The font that draws `c` (Poppins, or Montserrat for Cyrillic) and the character to draw:
 /// characters neither subset has are shown as the closest thing Poppins has.
 fn usable(c: char, w: Weight) -> (&'static Font, char) {
+    if w == Weight::Script {
+        if let Some(f) = script().filter(|f| f.lookup_glyph_index(c) != 0) {
+            return (f, c);
+        }
+    }
     let (latin, cyrillic) = font(w);
     if latin.lookup_glyph_index(c) != 0 {
         return (latin, c);

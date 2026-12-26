@@ -7,6 +7,7 @@
 //! * `cockpit`   - a racing dashboard: the FPS on a big gauge, GPU and CPU on two more;
 //! * `tactical`  - a HUD: corner brackets, a target ring, segmented bars, a graph strip;
 //! * `neon`      - synthwave: a striped sun, a grid to the horizon, glowing numbers;
+//! * `night`     - synthwave at night: slanted bars of the colours of the sun, cut in slices like it;
 //! * `telemetry` - a large FPS chart with grid and scale, and the numbers an esports player reads;
 //! * `quest`     - a role-playing status screen: HP / MP / STA bars, a level, a golden frame;
 //! * `arcade`    - pixel font, scanlines, block bars and a "HI-SCORE".
@@ -22,6 +23,8 @@ use super::*;
 use crate::game_info::GameInfo;
 use std::path::PathBuf;
 
+mod night;
+
 // ------------------------------------------------------------------ settings
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -36,14 +39,15 @@ pub enum Layout {
     Telemetry,
     Quest,
     Arcade,
+    Night,
 }
 
 impl Layout {
-    pub const NAMES: &'static str = "classic | arena | zen | cockpit | tactical | neon | telemetry | quest | arcade";
+    pub const NAMES: &'static str = "classic | arena | zen | cockpit | tactical | neon | telemetry | quest | arcade | night";
     #[allow(dead_code)]
-    pub const ALL: [Layout; 9] = [
+    pub const ALL: [Layout; 10] = [
         Layout::Classic, Layout::Arena, Layout::Zen, Layout::Cockpit, Layout::Tactical,
-        Layout::Neon, Layout::Telemetry, Layout::Quest, Layout::Arcade,
+        Layout::Neon, Layout::Telemetry, Layout::Quest, Layout::Arcade, Layout::Night,
     ];
 
     pub fn parse(s: &str) -> Option<Layout> {
@@ -57,6 +61,7 @@ impl Layout {
             "telemetry" | "chart" | "telemetria" => Layout::Telemetry,
             "quest" | "rpg" => Layout::Quest,
             "arcade" | "retro" => Layout::Arcade,
+            "night" | "notte" => Layout::Night,
             _ => return None,
         })
     }
@@ -73,6 +78,7 @@ impl Layout {
             Layout::Telemetry => "telemetry",
             Layout::Quest => "quest",
             Layout::Arcade => "arcade",
+            Layout::Night => "night",
         }
     }
 
@@ -87,6 +93,7 @@ impl Layout {
             Layout::Telemetry => [(0x35, 0xE0, 0xA1), (0x4D, 0xA3, 0xFF), (0xFF, 0xB8, 0x4D), (0xFF, 0x6B, 0x6B)],
             Layout::Quest => [(0xE0, 0x44, 0x3E), (0x3B, 0x82, 0xF6), (0x34, 0xC7, 0x59), (0xF5, 0xC5, 0x42)],
             Layout::Arcade => [(0x33, 0xFF, 0x66), (0xFF, 0xEA, 0x00), (0xFF, 0x33, 0x55), (0x00, 0xE5, 0xFF)],
+            Layout::Night => [(0xFF, 0x3F, 0xD0), (0x35, 0xF0, 0xFF), (0xFF, 0xE1, 0x4D), (0x8A, 0x5C, 0xFF)],
         }
     }
 
@@ -101,6 +108,7 @@ impl Layout {
             Layout::Telemetry => [(0x06, 0x0A, 0x11), (0x0B, 0x13, 0x22)],
             Layout::Quest => [(0x0E, 0x12, 0x1B), (0x1E, 0x17, 0x28)],
             Layout::Arcade => [(0x00, 0x00, 0x00), (0x00, 0x00, 0x00)],
+            Layout::Night => [(0x03, 0x03, 0x0F), (0x3A, 0x0F, 0x5E)],
         }
     }
 
@@ -169,13 +177,13 @@ pub struct Settings {
     pub info: bool,
     pub details: Vec<Detail>,
     pub clock: bool,
-    /// The song and its artist while music plays, where the design has room for it (neon).
+    /// The song and its artist while music plays, where the design has room for it (neon, night).
     pub music: bool,
     /// The cover of the game (Steam), where the design has room for it.
     pub cover: bool,
     /// 0-100: strength of the glow around numbers and lines.
     pub glow: u32,
-    /// Seconds the colours take to go round, where the design can move them (neon); 0 = still.
+    /// Seconds the colours take to go round, where the design can move them (neon, night); 0 = still.
     pub flow: u32,
     /// The color of a bright ground under the sky of the neon design (None = all dark).
     pub bright: Option<Rgb>,
@@ -387,10 +395,15 @@ impl Settings {
         }
     }
 
+    /// The screen paints all of the panel: nothing of the program's own background shows.
+    pub fn covers(&self) -> bool {
+        self.layout != Layout::Classic && self.back != Back::Mode(BgMode::Global)
+    }
+
     /// Seconds a turn of the moving colours takes, when this design moves them (`bar_animation`
     /// stops every moving gradient).
     fn flow_secs(&self) -> Option<f32> {
-        let secs = if self.layout == Layout::Neon { flow_secs(self.flow as f32) } else { 0.0 };
+        let secs = if matches!(self.layout, Layout::Neon | Layout::Night) { flow_secs(self.flow as f32) } else { 0.0 };
         (secs > 0.0).then_some(secs)
     }
 
@@ -1150,6 +1163,7 @@ fn draw_design(p: &mut Painter, sc: &Scene, r: R, layout: Layout) {
         Layout::Telemetry => draw_telemetry(p, sc, r),
         Layout::Quest => draw_quest(p, sc, r),
         Layout::Arcade => draw_arcade(p, sc, r),
+        // (the night draws itself, see `night::Kept`)
         _ => draw_arena(p, sc, r),
     }
 }
@@ -1157,6 +1171,8 @@ fn draw_design(p: &mut Painter, sc: &Scene, r: R, layout: Layout) {
 pub struct GameScreen {
     started: std::time::Instant,
     layer: Layer,
+    /// What the night design need not draw again.
+    still: Option<night::Kept>,
     sig: String,
     hist: dash::History,
     bg: TilesScreen,
@@ -1175,6 +1191,7 @@ impl GameScreen {
         GameScreen {
             started: std::time::Instant::now(),
             layer: Layer::new(1, 1),
+            still: None,
             sig: String::new(),
             hist: dash::History::new(),
             bg: TilesScreen::new(),
@@ -1196,7 +1213,7 @@ impl GameScreen {
 
     #[allow(clippy::too_many_arguments)]
     pub fn draw(&mut self, fb: &mut Framebuffer, area: Rect, data: &WidgetData, game: Option<&GameInfo>, hint: &str, color_mode: ColorMode, s: &Settings, ts: &tiles::Settings, env: &Env) {
-        let GameScreen { started, layer, sig, hist, bg, covers, redraws } = self;
+        let GameScreen { started, layer, still, sig, hist, bg, covers, redraws } = self;
         if s.layout == Layout::Classic {
             return;
         }
@@ -1250,11 +1267,13 @@ impl GameScreen {
         let game_sig = game.map(|g| (g.name.clone(), g.session().as_secs(), g.mem_mb.map(|m| m / 64), g.window, g.playtime_min, g.store, g.fps));
         let step = s.flow_secs().map(|turn| (secs.rem_euclid(turn as f64) * FLOW_FPS as f64) as u32);
         let phase = step.zip(s.flow_secs()).map(|(step, turn)| step as f32 / FLOW_FPS / turn);
-        let new_sig = format!("{step:?}|{s:?}|{area:?}|{items:?}|{fps:?}|{series:?}|{game_sig:?}|{cover_path:?}|{clock}|{song:?}|{hint}|{:?}|{}", color_mode, s.layout == Layout::Arcade && beat);
+        let still_sig = format!("{s:?}|{area:?}|{items:?}|{fps:?}|{series:?}|{game_sig:?}|{cover_path:?}|{clock}|{song:?}|{hint}|{:?}|{}", color_mode, s.layout == Layout::Arcade && beat);
+        let new_sig = format!("{step:?}|{still_sig}");
         if new_sig != *sig {
             if layer.w != aw as usize || layer.h != ah as usize {
                 *layer = Layer::new(aw, ah);
-            } else {
+                *still = None;
+            } else if s.layout != Layout::Night || still.is_none() {
                 layer.clear();
             }
             let tex = cover_path.as_deref().and_then(|p| covers.peek(p, COVER_H));
@@ -1274,8 +1293,13 @@ impl GameScreen {
                 beat,
                 phase,
             };
-            let mut painter = Painter { layer, font: s.font() };
-            draw_design(&mut painter, &sc, rect, s.layout);
+            if s.layout == Layout::Night {
+                still.get_or_insert_with(night::Kept::new).draw(layer, &sc, rect, &format!("{s:?}|{area:?}"), &still_sig);
+            } else {
+                *still = None;
+                let mut painter = Painter { layer: &mut *layer, font: s.font() };
+                draw_design(&mut painter, &sc, rect, s.layout);
+            }
             *sig = new_sig;
             *redraws += 1;
         }

@@ -15,7 +15,8 @@ flate2 = "1"
 # TrueType rasterizer; the embedded font is Poppins (SIL OFL, see assets/OFL.txt), with the
 # Cyrillic letters of Montserrat (SIL OFL, see assets/OFL-Montserrat.txt).
 fontdue = { version = "0.9", default-features = false }
-jpeg-encoder = "0.5"
+# ("simd": AVX2 where the processor has it, looked for while running)
+jpeg-encoder = { version = "0.5", features = ["simd"] }
 # Background decoding (JPEG/PNG/BMP/GIF) for the `background` option, and the pictures of
 # the `frame` layout (JPEG/PNG/WebP/BMP/GIF); videos
 # go through external ffmpeg instead (see src/background.rs).

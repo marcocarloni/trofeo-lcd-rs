@@ -1997,14 +1997,14 @@ What is shown while a game runs (see [the automatic gaming screen](#the-automati
 
 | Key | Values | Default |
 |---|---|---|
-| `gaming_layout` | `classic` (the big squares), `arena`, `zen`, `cockpit`, `tactical`, `neon`, `telemetry`, `quest`, `arcade` | `arena` |
+| `gaming_layout` | `classic` (the big squares), `arena`, `zen`, `cockpit`, `tactical`, `neon`, `telemetry`, `quest`, `arcade`, `night` | `arena` |
 | `gaming_items` | 1-4 of `cpu, gpu, ram, fans, net, disk` (the first gets the most room) | `gpu, cpu, ram` |
 | `gaming_hero` | `load` / `temp`: the big number of CPU and GPU | `load` |
 | `gaming_graph` / `gaming_history` | the FPS graph (designs that have one) / seconds of history `20`-`600` | `true` / `60` |
 | `gaming_fps_max` | `30`-`1000`: FPS at the end of the gauges (your monitor's refresh rate) | `144` |
 | `gaming_warn_temp` | `50`-`110` °C from which a reading turns red | `80` |
 | `gaming_glow` | `0`-`100`: glow around numbers and lines | `60` |
-| `gaming_flow` | `0`-`120`: seconds the colors take to go round, flowing into each other (`neon` design; `0` = still). `bar_animation = false` stops them | `0` |
+| `gaming_flow` | `0`-`120`: seconds the colors take to go round, flowing into each other (`neon` and `night` designs; `0` = still). `bar_animation = false` stops them | `0` |
 | `gaming_bright` | a color, e.g. `#A24BFF`: the ground and the plates of the `neon` design in that bright color, with lighter texts, under a dark sky of the same tint: easier to read in daylight | none (all dark) |
 | `gaming_info` | `true` / `false`: the name of the game and its facts | `true` |
 | `gaming_details` | any of `session, total, resolution, memory, store` (`none` = no facts) | `session, total, resolution` |

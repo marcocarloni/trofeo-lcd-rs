@@ -780,7 +780,7 @@ pub fn render_element(e: &Element) -> String {
         match e.weight {
             Some(crate::smooth_font::Weight::Light) => s.push_str(" weight=light"),
             Some(crate::smooth_font::Weight::Regular) => s.push_str(" weight=regular"),
-            Some(crate::smooth_font::Weight::Medium) => s.push_str(" weight=medium"),
+            Some(crate::smooth_font::Weight::Medium | crate::smooth_font::Weight::Script) => s.push_str(" weight=medium"),
             None => {}
         }
     }

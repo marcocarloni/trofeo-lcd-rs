@@ -649,6 +649,23 @@ impl Layer {
         d[3] = (a + (d[3] as u32 * inv + 127) / 255).min(255) as u8;
     }
 
+    /// Lays these rows of another layer of the same size over this one.
+    fn lay(&mut self, top: &Layer, rows: std::ops::Range<usize>) {
+        let px = rows.start * self.w * 4..rows.end * self.w * 4;
+        for (d, s) in self.px[px.clone()].chunks_exact_mut(4).zip(top.px[px].chunks_exact(4)) {
+            match s[3] {
+                0 => {}
+                255 => d.copy_from_slice(s),
+                a => {
+                    let inv = 255 - a as u32;
+                    for c in 0..4 {
+                        d[c] = (s[c] as u32 + (d[c] as u32 * inv + 127) / 255).min(255) as u8;
+                    }
+                }
+            }
+        }
+    }
+
     /// Lays the layer over `fb` with its top-left corner at (ox, oy).
     pub fn composite_onto(&self, fb: &mut Framebuffer, ox: u32, oy: u32) {
         let fw = fb.width() as usize;
@@ -890,6 +907,7 @@ enum W {
     Light,
     Regular,
     Medium,
+    Script,
 }
 
 impl Painter<'_> {
@@ -966,6 +984,7 @@ fn weight_of(w: W) -> Weight {
         W::Light => Weight::Light,
         W::Regular => Weight::Regular,
         W::Medium => Weight::Medium,
+        W::Script => Weight::Script,
     }
 }
 

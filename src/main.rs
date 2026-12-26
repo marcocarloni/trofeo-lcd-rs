@@ -2985,7 +2985,12 @@ fn main() -> anyhow::Result<()> {
             None => target_fps,
         };
         let target_fps = match game_style {
-            Some(_) => target_fps.max(tiles::game::GameScreen::wanted_fps(&opts().game, config.ui.effect.fps as f32, config.active_fps)),
+            Some(_) => {
+                let own = tiles::game::GameScreen::wanted_fps(&opts().game, config.ui.effect.fps as f32, config.active_fps);
+                // over a background of its own nothing follows the sound or the usual background:
+                // more pictures than the design has would all be the same
+                if opts().game.covers() { own } else { target_fps.max(own) }
+            }
             None => target_fps,
         };
         let target_fps = if frame_wanted { target_fps.max(frame_screen.wanted_fps()) } else { target_fps };
@@ -3224,6 +3229,8 @@ fn main() -> anyhow::Result<()> {
         if composite {
             match (background.as_mut(), config.ui.effect.style) {
                 (Some(bg), _) => bg.render_into(&mut fb),
+                // the gaming screen would paint over all of it
+                (None, Some(_)) if game_style.is_some() && opts().game.covers() => {}
                 (None, Some(style)) => {
                     // what moves the liquids: the load that sets the water level, the music
                     let es = &config.ui.effect;
@@ -5897,6 +5904,61 @@ mod layout_tests {
         let conf = |t: &str| parse_ui_options(&ConfigFile::parse(t).unwrap()).map(|o| o.game.flow);
         assert_eq!((conf("").unwrap(), conf("gaming_flow = 12\n").unwrap()), (0, 12));
         assert!(conf("gaming_flow = 500\n").is_err());
+    }
+
+    #[test]
+    fn the_night_screen_shows_the_song_and_moves_only_when_asked() {
+        use tiles::game::{GameScreen, Layout, Settings};
+        let (wd, _, _) = preview_data();
+        let info = game_info::GameInfo::sample();
+        let o = UiOptions::default();
+        let effect = effect::Settings::default();
+        for (w, h) in [(1920u32, 462u32), (462, 1920), (640, 240)] {
+            let draw = |s: &Settings, secs: f64| {
+                let env = tiles::Env { fps: 10.0, ffmpeg: None, effect: &effect, secs: Some(secs) };
+                let mut fb = Framebuffer::new(trofeo_lcd::Resolution::new(w, h));
+                let wd = layouts::WidgetData { track_playing: true, ..wd.clone() };
+                GameScreen::new().draw(&mut fb, (0, 0, w, h), &wd, Some(&info), "", ColorMode::Default, s, &o.tiles, &env);
+                fb.as_bytes().to_vec()
+            };
+            let still = Settings { layout: Layout::Night, clock: false, ..Default::default() };
+            let plain = draw(&still, 0.0);
+            assert!(draw(&still, 3.0) == plain);
+            assert!(draw(&Settings { music: true, ..still.clone() }, 0.0) != plain, "{w}x{h}: the song is there");
+            assert!(draw(&Settings { flow: 12, ..still.clone() }, 3.0) != plain, "{w}x{h}: the colours move");
+            // the bright ground belongs to the neon design
+            assert!(draw(&Settings { bright: Some((0xA2, 0x4B, 0xFF)), ..still.clone() }, 0.0) == plain);
+        }
+        let conf = parse_ui_options(&ConfigFile::parse("gaming_layout = night\n").unwrap()).unwrap();
+        assert_eq!(conf.game.layout, Layout::Night);
+    }
+
+    #[test]
+    fn the_night_screen_drawn_in_parts_is_the_same_as_drawn_whole() {
+        use tiles::game::{GameScreen, Layout, Settings};
+        let (wd, _, _) = preview_data();
+        let info = game_info::GameInfo::sample();
+        let o = UiOptions::default();
+        let effect = effect::Settings::default();
+        let s = Settings { layout: Layout::Night, clock: false, music: true, flow: 12, ..Default::default() };
+        let shot_of = |g: &mut GameScreen, wd: &layouts::WidgetData, secs: f64| {
+            let env = tiles::Env { fps: 10.0, ffmpeg: None, effect: &effect, secs: Some(secs) };
+            let mut fb = Framebuffer::new(trofeo_lcd::Resolution::new(960, 231));
+            g.draw(&mut fb, (0, 0, 960, 231), wd, Some(&info), "", ColorMode::Default, &s, &o.tiles, &env);
+            fb.as_bytes().to_vec()
+        };
+        let shot = |g: &mut GameScreen, secs: f64| shot_of(g, &wd, secs);
+        // the parts kept from the first step leave nothing of it in the next ones
+        let mut kept = GameScreen::new();
+        for secs in [0.0, 1.0, 4.0, 11.9] {
+            assert!(shot(&mut kept, secs) == shot(&mut GameScreen::new(), secs), "{secs}");
+        }
+        // nor do the readings and the song that were there before
+        let other = layouts::WidgetData { cpu_pct: 3.0, gpu_pct: Some(99.0), gpu_temp: Some(91), fps: Some(7), used_mb: 900, track: None, ..wd.clone() };
+        let (fresh, before) = (shot_of(&mut GameScreen::new(), &other, 2.0), shot(&mut kept, 1.9));
+        assert!(shot_of(&mut kept, &other, 2.0) == fresh && before != fresh);
+        // a design over the usual background of the program does not cover it
+        assert!(!Settings { back: tiles::game::Back::Mode(tiles::BgMode::Global), ..s.clone() }.covers() && s.covers());
     }
 
     #[test]

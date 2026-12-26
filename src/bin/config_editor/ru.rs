@@ -415,7 +415,7 @@ const TABLE: &[(&str, &str)] = &[
     ("A short spike on the desktop (a video, a browser) no longer flashes the gaming screen; 0 = at once", "Короткий всплеск на рабочем столе (видео, браузер) больше не мигает игровым экраном; 0 = сразу"),
     ("Seconds to stay after the GPU drops", "Секунд оставания после падения GPU"),
     ("Design of the in-game screen", "Дизайн игрового экрана"),
-    ("arena = elegant cards with a big FPS; zen = minimal; cockpit = racing dials; tactical = HUD with brackets; neon = synthwave; telemetry = engineer's charts; quest = RPG panels; arcade = pixel retro; classic = the old big squares", "arena = элегантные карточки с большим FPS; zen = минимализм; cockpit = гоночные приборы; tactical = HUD со скобками; neon = synthwave; telemetry = инженерные графики; quest = панели RPG; arcade = пиксельное ретро; classic = старые большие квадраты"),
+    ("arena = elegant cards with a big FPS; zen = minimal; cockpit = racing dials; tactical = HUD with brackets; neon = synthwave; telemetry = engineer's charts; quest = RPG panels; arcade = pixel retro; classic = the old big squares; night = synthwave at night, with bars sliced like the sun", "arena = элегантные карточки с большим FPS; zen = минимализм; cockpit = гоночные приборы; tactical = HUD со скобками; neon = synthwave; telemetry = инженерные графики; quest = панели RPG; arcade = пиксельное ретро; classic = старые большие квадраты; night = ночной synthwave с полосами, нарезанными как солнце"),
     ("Readings shown", "Показываемые показания"),
     ("Up to four, the first one gets the most room", "До четырёх, первое получает больше всего места"),
     ("Big number of CPU and GPU", "Большое число ЦП и GPU"),

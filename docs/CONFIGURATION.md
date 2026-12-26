@@ -380,13 +380,14 @@ and the preview lets you look at each screen in turn.
 
 ### Gaming screens
 
-While a game runs (the GPU stays busy) the LCD switches to a screen made for it. `gaming_layout` chooses among nine designs, all of them drawn for landscape and for portrait:
+While a game runs (the GPU stays busy) the LCD switches to a screen made for it. `gaming_layout` chooses among ten designs, all of them drawn for landscape and for portrait:
 
 | | | |
 |---|---|---|
 | ![arena](../img/gaming-arena.png)<br>`arena` — elegant cards, big FPS, rings | ![zen](../img/gaming-zen.png)<br>`zen` — minimal, the FPS over a soft graph | ![cockpit](../img/gaming-cockpit.png)<br>`cockpit` — racing dials |
 | ![tactical](../img/gaming-tactical.png)<br>`tactical` — HUD with brackets | ![neon](../img/gaming-neon.png)<br>`neon` — synthwave sun and grid | ![telemetry](../img/gaming-telemetry.png)<br>`telemetry` — an engineer's chart |
 | ![quest](../img/gaming-quest.png)<br>`quest` — RPG panels, HP / MP bars | ![arcade](../img/gaming-arcade.png)<br>`arcade` — pixel font, CREDIT 01, hi-score | ![classic](../img/gaming-classic.png)<br>`classic` — the old big squares |
+| ![night](../img/gaming-night.png)<br>`night` — synthwave at night, bars sliced like the sun | | |
 
 Everything is adjustable, in the *Gaming screen* section of the settings editor (whose preview shows a game running) or in the file: the readings (`gaming_items`, up to four of cpu, gpu, ram, fans, net, disk), which number is big (`gaming_hero`), the FPS graph and its history, the FPS at the end of the gauges, the temperature that turns red, the glow, your own colors or a preset, the font, and the background (the design's own, the program's one, a color, a gradient, an animated effect or a picture).
 

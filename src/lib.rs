@@ -400,6 +400,32 @@ pub struct LyLcd {
     /// notes above about 0x01 vs 0x09).
     ep_write: u8,
     ep_read: u8,
+    /// The last picture encoded: the same one again is sent without encoding it once more.
+    ready: std::sync::Mutex<ReadyPicture>,
+}
+
+/// A picture and what it was encoded to.
+#[derive(Default)]
+struct ReadyPicture {
+    pixels: Vec<u8>,
+    /// Size, rotation, brightness, quality.
+    how: Option<(u32, u32, Rotation, u8, u8)>,
+    jpeg: Vec<u8>,
+}
+
+impl ReadyPicture {
+    /// The JPEG of `fb`, turned and dimmed: the one at hand if it is of this very picture.
+    fn of(&mut self, fb: &Framebuffer, rot: Rotation, brightness: u8, quality: u8) -> Result<&[u8]> {
+        let how = Some((fb.width(), fb.height(), rot, brightness, quality));
+        if self.how != how || self.pixels != fb.as_bytes() {
+            self.how = None; // (nothing is at hand if this one fails)
+            self.jpeg = fb.prepared(rot, brightness).as_ref().unwrap_or(fb).to_jpeg_that_fits(quality)?;
+            self.pixels.clear();
+            self.pixels.extend_from_slice(fb.as_bytes());
+            self.how = how;
+        }
+        Ok(&self.jpeg)
+    }
 }
 
 /// What the HID screen shares between the drawing thread and the thread that keeps sending the
@@ -585,6 +611,7 @@ impl LyLcd {
             variant,
             ep_write,
             ep_read,
+            ready: Default::default(),
         })
     }
 
@@ -612,7 +639,7 @@ impl LyLcd {
             started: std::sync::atomic::AtomicBool::new(false),
             stop: std::sync::atomic::AtomicBool::new(false),
         });
-        Ok(Self { handle: None, hid: Some(shared), iface: 0, variant: Variant::Hid2, ep_write: 0, ep_read: 0 })
+        Ok(Self { handle: None, hid: Some(shared), iface: 0, variant: Variant::Hid2, ep_write: 0, ep_read: 0, ready: Default::default() })
     }
 
     /// After a failed write: clears a stalled USB endpoint ("Pipe error"), so that the next frame
@@ -905,21 +932,9 @@ impl LyLcd {
         if self.variant == Variant::Hid2 {
             rot = rot.plus(handshake.mount);
         }
-        let rotated;
-        let src = if rot == Rotation::R0 {
-            fb
-        } else {
-            rotated = fb.rotated(rot);
-            &rotated
-        };
-        let dimmed;
-        let src = if handshake.brightness < 100 {
-            dimmed = src.with_brightness(handshake.brightness);
-            &dimmed
-        } else {
-            src
-        };
         if self.variant == Variant::Hid2 && handshake.rgb565 {
+            let prepared = fb.prepared(rot, handshake.brightness);
+            let src = prepared.as_ref().unwrap_or(fb);
             if (src.width(), src.height()) != (hid2::RGB565_WIDTH, hid2::RGB565_HEIGHT) {
                 return Err(LcdError::Hid(format!(
                     "this screen takes a {}x{} raster but the picture is {}x{}: set hid_mount to 90 or 270",
@@ -928,17 +943,13 @@ impl LyLcd {
             }
             return self.write_frame_hid(&hid2::build_frame_rgb565(src.as_bytes(), handshake.big_endian));
         }
-        // Photo/video backgrounds can exceed the firmware's 450 KB limit:
-        // in that case, retry with lower quality instead of failing.
-        let mut q = quality.clamp(1, 100);
-        loop {
-            match src.to_jpeg(q) {
-                Ok(jpeg) if self.variant == Variant::Hid2 => return self.send_hid(handshake, src.width(), src.height(), &jpeg),
-                Ok(jpeg) => return self.send_frame(&jpeg),
-                Err(LcdError::FrameTooLarge(_)) if q > 20 => q = q.saturating_sub(12).max(20),
-                Err(e) => return Err(e),
-            }
+        let mut ready = self.ready.lock().unwrap_or_else(|e| e.into_inner());
+        let jpeg = ready.of(fb, rot, handshake.brightness, quality)?;
+        if self.variant == Variant::Hid2 {
+            let (w, h) = if rot.swaps_axes() { (fb.height(), fb.width()) } else { (fb.width(), fb.height()) };
+            return self.send_hid(handshake, w, h, jpeg);
         }
+        self.send_frame(jpeg)
     }
 
     pub fn release(self) -> Result<()> {
@@ -1460,6 +1471,27 @@ impl Framebuffer {
         }
     }
 
+    /// The picture turned and dimmed for the screen (None = it is fine as it is).
+    fn prepared(&self, rot: Rotation, brightness: u8) -> Option<Framebuffer> {
+        let turned = (rot != Rotation::R0).then(|| self.rotated(rot));
+        if brightness < 100 {
+            return Some(turned.as_ref().unwrap_or(self).with_brightness(brightness));
+        }
+        turned
+    }
+
+    /// Photo/video backgrounds can exceed the firmware's 450 KB limit: in that case, a lower
+    /// quality is tried instead of failing.
+    fn to_jpeg_that_fits(&self, quality: u8) -> Result<Vec<u8>> {
+        let mut q = quality.clamp(1, 100);
+        loop {
+            match self.to_jpeg(q) {
+                Err(LcdError::FrameTooLarge(_)) if q > 20 => q = q.saturating_sub(12).max(20),
+                done => return done,
+            }
+        }
+    }
+
     /// Encode to JPEG. `quality` 1-100. Returns an error if the result
     /// exceeds `MAX_FRAME_BYTES` (lower `quality` if that happens).
     pub fn to_jpeg(&self, quality: u8) -> Result<Vec<u8>> {
@@ -1481,6 +1513,24 @@ impl Framebuffer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_picture_at_hand_is_used_only_for_the_very_same_picture() {
+        let mut fb = Framebuffer::new(Resolution::new(64, 32));
+        fb.fill_rect(4, 4, 20, 10, 250, 40, 160);
+        let fresh = |fb: &Framebuffer, rot, b, q| ReadyPicture::default().of(fb, rot, b, q).unwrap().to_vec();
+        let mut ready = ReadyPicture::default();
+        let first = ready.of(&fb, Rotation::R180, 100, 75).unwrap().to_vec();
+        assert_eq!(first, fb.rotated(Rotation::R180).to_jpeg(75).unwrap());
+        assert_eq!(ready.of(&fb, Rotation::R180, 100, 75).unwrap(), first);
+        for (rot, b, q) in [(Rotation::R0, 100, 75), (Rotation::R180, 50, 75), (Rotation::R180, 100, 40), (Rotation::R90, 100, 75)] {
+            assert_eq!(ready.of(&fb, rot, b, q).unwrap(), fresh(&fb, rot, b, q));
+        }
+        ready.of(&fb, Rotation::R180, 100, 75).unwrap();
+        fb.set_pixel(40, 20, 255, 255, 255);
+        let changed = ready.of(&fb, Rotation::R180, 100, 75).unwrap().to_vec();
+        assert!(changed != first && changed == fresh(&fb, Rotation::R180, 100, 75));
+    }
 
     #[test]
     fn the_handshake_recognises_the_11_3() {

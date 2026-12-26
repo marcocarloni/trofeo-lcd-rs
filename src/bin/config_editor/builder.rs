@@ -704,7 +704,7 @@ impl Builder {
                                     None => tr(l, "auto", "auto"),
                                     Some(Weight::Light) => "light",
                                     Some(Weight::Regular) => "regular",
-                                    Some(Weight::Medium) => "medium",
+                                    Some(Weight::Medium | Weight::Script) => "medium",
                                 };
                                 egui::ComboBox::from_id_salt("builder_weight").selected_text(wname(e.weight)).width(80.0).show_ui(ui, |ui| {
                                     for w in [None, Some(Weight::Light), Some(Weight::Regular), Some(Weight::Medium)] {
