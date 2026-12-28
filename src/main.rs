@@ -1042,7 +1042,7 @@ const OVERRIDE_KEYS: &[&str] = &[
     "music_screen", "music_blur", "music_progress", "music_bg", "music_bg_brightness",
     "music_bg_blur", "music_bg_fit", "music_bg_color", "music_stats", "music_spectrum_color",
     "music_layout", "music_colors", "music_cover_colors", "music_font", "music_text_color", "music_clock", "music_label", "music_album", "music_album_beside", "music_title_bold", "music_title_tint", "music_glow",
-    "music_clock_size", "music_times_size", "music_text_plain", "music_apps", "leds_music", "leds_brightness", "leds_tune", "leds_gaming", "leds_gaming_flow", "leds_hot",
+    "music_clock_size", "music_times_size", "music_text_plain", "music_apps", "leds_music", "leds_brightness", "leds_gaming", "leds_gaming_flow", "leds_hot",
     "pixel_game", "pixel_game_hero", "pixel_game_height", "pixel_game_hud",
     "background_effect", "effect_palette", "effect_colors", "effect_palette_interval",
     "effect_speed", "effect_scale", "effect_brightness", "effect_fps", "effect_level", "effect_theme", "effect_flip", "effect_level_source", "effect_level_min", "effect_reactive",
@@ -1434,7 +1434,6 @@ fn parse_ui_options(file: &ConfigFile) -> anyhow::Result<UiOptions> {
             v => anyhow::bail!("leds_gaming_flow: must be between 0 and 120 (got {v})"),
         },
         leds_hot: parse_color_opt(file, "leds_hot")?,
-        leds_tune: leds::parse_tune(file.get("leds_tune").unwrap_or("")).map_err(|e| anyhow::anyhow!(e))?,
         gaming: parse_gaming(file)?,
         music_bg: parse_music_bg(file)?,
         music_stats: parse_music_stats(file)?,
@@ -2915,7 +2914,7 @@ fn main() -> anyhow::Result<()> {
                 led_link = leds::LedLink::start(led_addr, share_dir.as_deref()).ok();
             }
             if let Some(l) = &led_link {
-                l.set(&look, o.leds_gaming_flow, &o.leds_tune);
+                l.set(&look, o.leds_gaming_flow);
             }
         }
         // One of the new designs of the music screen (`music_layout`), drawn by `tiles/music.rs`.
@@ -4164,7 +4163,6 @@ struct UiOptions {
     /// While the music screen is shown, the LEDs of the PC take the color of the cover — see `leds.rs`.
     leds_music: bool,
     leds_brightness: u32,
-    leds_tune: Vec<leds::Tune>,
     /// With the gaming screen, the LEDs have these colors (empty = off).
     leds_gaming: Vec<(u8, u8, u8)>,
     /// Seconds these colors take to go round along the LEDs (0 = they stand still).
@@ -4269,7 +4267,6 @@ impl Default for UiOptions {
             music_apps: Vec::new(),
             leds_music: false,
             leds_brightness: 100,
-            leds_tune: Vec::new(),
             leds_gaming: Vec::new(),
             leds_gaming_flow: 0,
             leds_hot: None,

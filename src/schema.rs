@@ -1197,12 +1197,6 @@ pub fn fields() -> Vec<Field> {
             "Tramite OpenRGB, con il suo server SDK acceso: mentre si vede la schermata musica i suoi effetti sono in pausa, poi ripartono",
         ));
     add(Field::new("leds_brightness", "music", "Brightness of the LEDs (%)", "Luminosità dei LED (%)", int(5, 100)).def("100").when("leds_music", music_on));
-    add(Field::new("leds_tune", "music", "Color correction of each device", "Correzione del colore per dispositivo", Text)
-        .when("leds_music", music_on)
-        .help(
-            "LEDs of different makes show the same color differently. Part of the name of the device in OpenRGB: red/green/blue in %, with commas: vengeance: 100/80/100, g502: 100/85/90. A fourth number deepens the colors of LEDs that look washed out (1-4) or makes them lighter (0.4-1): msi: 100/90/100/2.2",
-            "LED di marche diverse rendono lo stesso colore in modo diverso. Una parte del nome del dispositivo in OpenRGB: rosso/verde/blu in %, separati da virgole: vengeance: 100/80/100, g502: 100/85/90. Un quarto numero rende più intensi i colori dei LED che sembrano slavati (1-4) o li schiarisce (0.4-1): msi: 100/90/100/2.2",
-        ));
 
     // ---- pixel game
     add(Field::new("pixel_game", "game", "Pixel game under the clock", "Mini gioco sotto l'orologio", Bool).def("true"));

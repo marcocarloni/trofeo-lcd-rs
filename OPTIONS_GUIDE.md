@@ -574,7 +574,6 @@ spectrum_rainbow_speed = 10
 | `music_apps` | `--music-apps` | part of the names of the programs, with commas (`spotify, vlc`); empty or `all` = any | any |
 | `leds_music` | `--leds-music` | `true`/`false`: the LEDs of the PC in the color of the cover, through OpenRGB | `false` |
 | `leds_brightness` | `--leds-brightness` | `5`-`100` | `100` |
-| `leds_tune` | `--leds-tune` | `device: red/green/blue` in %, with commas; if needed a fourth number, the depth (`0.4`-`4`) | none |
 | `music_bg` | `--music-bg` | `gradient` / `blur` / `color` / `solid` / `none` / `effect` | `gradient` |
 | `music_bg_brightness` | `--music-bg-brightness` | `0`-`100` | `40` |
 | `music_bg_blur` | `--music-bg-blur` | `0`-`100` (only `blur`) | `70` |
@@ -601,9 +600,7 @@ spectrum at the bottom. When the music stops the normal screen/layout comes back
   OpenRGB controls fades to the color of the cover. It needs OpenRGB running with **Settings → SDK Server →
   Enable** (or started with `--server`). The effects of its Effects plugin are paused meanwhile and start
   again afterwards; without them, the modes and colors of before come back. Nothing is saved to the devices.
-  LEDs of different makes show the same color differently: `leds_tune = vengeance: 100/80/100, g502: 100/85/90`
-  lowers the red, green or blue of a device (part of its name in OpenRGB) until it matches the others.
-  A fourth number deepens the colors of LEDs that look washed out (`msi: 100/90/100/2.2`; 1 = as they are, below 1 = lighter).
+  How each make of LEDs shows a color is corrected in OpenRGB, not here.
 
 - **Designs** (`music_layout`, *applies live*). Besides the classic card there are eight more
   designs, picked in the settings editor (Music section) or with `music_layout = ...`. All of them show

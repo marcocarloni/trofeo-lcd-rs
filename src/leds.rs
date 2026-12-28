@@ -50,59 +50,11 @@ const EFFECT_LIST: u32 = 0;
 const EFFECT_START: u32 = 20;
 const EFFECT_STOP: u32 = 21;
 
-/// The color for the LEDs: they wash colors out, so the weaker channels are lowered; then the
-/// brightness (0-100).
+/// The color for the LEDs with that brightness (0-100). How each device shows a color is corrected
+/// by OpenRGB, for everything it sends, not here.
 pub fn led_shade(c: Rgb, brightness: u32) -> Rgb {
-    let f = |v: f32| (v * brightness.min(100) as f32 / 100.0).round() as u8;
-    let [r, g, b] = deepen(c, 1.8);
-    (f(r), f(g), f(b))
-}
-
-/// Lowers the channels weaker than the strongest one; greys stay as they are.
-fn deepen(c: Rgb, depth: f32) -> [f32; 3] {
-    let max = c.0.max(c.1).max(c.2).max(1) as f32;
-    [c.0, c.1, c.2].map(|v| (v as f32 / max).powf(depth) * max)
-}
-
-/// How one kind of LEDs has to be driven to look like the others: a part of the name of the device
-/// (small letters), how much of its red, green and blue to use (0-100 %) and how much to deepen
-/// the weaker channels of a color (1 = not at all; LEDs that show them too bright need 2 or so, below 1 = lighter).
-#[derive(Debug, Clone, PartialEq)]
-pub struct Tune {
-    device: String,
-    rgb: [u32; 3],
-    depth: f32,
-}
-
-/// `leds_tune = vengeance: 100/80/100, msi: 100/90/100/2.2`.
-pub fn parse_tune(text: &str) -> Result<Vec<Tune>, String> {
-    let mut out = Vec::new();
-    for part in text.split(',').map(str::trim).filter(|p| !p.is_empty()) {
-        let wrong = || format!("leds_tune: '{part}' not valid (part of the name: red/green/blue, 0-100 each, and if needed /depth, 0.4-4)");
-        let (device, rgb) = part.rsplit_once(':').ok_or_else(wrong)?;
-        let device = device.trim().to_lowercase();
-        let mut v: Vec<&str> = rgb.split('/').map(str::trim).collect();
-        let depth = match v.len() {
-            4 => v.pop().and_then(|d| d.parse::<f32>().ok()).filter(|d| (0.4..=4.0).contains(d)).ok_or_else(wrong)?,
-            _ => 1.0,
-        };
-        let v: Vec<u32> = v.iter().map(|n| n.parse().ok().filter(|n| *n <= 100)).collect::<Option<_>>().ok_or_else(wrong)?;
-        let rgb = v.try_into().map_err(|_| wrong())?;
-        if device.is_empty() {
-            return Err(wrong());
-        }
-        out.push(Tune { device, rgb, depth });
-    }
-    Ok(out)
-}
-
-/// The color for the device `name`: the first entry that fits counts.
-fn tuned(c: Rgb, name: &str, tune: &[Tune]) -> Rgb {
-    let name = name.to_lowercase();
-    let Some(t) = tune.iter().find(|t| name.contains(&t.device)) else { return c };
-    let [r, g, b] = deepen(c, t.depth);
-    let f = |v: f32, p: u32| (v * p as f32 / 100.0).round() as u8;
-    (f(r, t.rgb[0]), f(g, t.rgb[1]), f(b, t.rgb[2]))
+    let f = |v: u8| (v as f32 * brightness.min(100) as f32 / 100.0).round() as u8;
+    (f(c.0), f(c.1), f(c.2))
 }
 
 /// A new track has no cover for a moment: how long the color of the one before stays.
@@ -410,7 +362,6 @@ struct Wish {
     look: Vec<Rgb>,
     /// Seconds several colors take to go round along the LEDs (0 = they stand still).
     turn: u32,
-    tune: Vec<Tune>,
     stop: bool,
 }
 
@@ -433,14 +384,12 @@ impl LedLink {
     }
 
     /// The colors wanted now (one for all the LEDs, or several along them; none = OpenRGB does as it
-    /// likes), the seconds several of them take to go round (0 = still) and the corrections of the
-    /// devices.
-    pub fn set(&self, look: &[Rgb], turn: u32, tune: &[Tune]) {
+    /// likes) and the seconds several of them take to go round (0 = still).
+    pub fn set(&self, look: &[Rgb], turn: u32) {
         if let Ok(mut w) = self.shared.0.lock() {
-            if w.look != look || w.turn != turn || w.tune != tune {
+            if w.look != look || w.turn != turn {
                 w.look = look.to_vec();
                 w.turn = turn;
-                w.tune = tune.to_vec();
                 self.shared.1.notify_all();
             }
         }
@@ -509,7 +458,6 @@ impl Worker {
 
     fn run(mut self, shared: &Shared) {
         let mut target: Vec<Rgb> = Vec::new();
-        let mut tune: Vec<Tune> = Vec::new();
         let mut turn = 0;
         let started = Instant::now();
         // (the colors at the start of the fade, when it started)
@@ -517,15 +465,15 @@ impl Worker {
         loop {
             let moving = turn > 0 && target.len() > 1 && self.held.is_some();
             let wait = if fade.is_some() { FADE_STEP } else if moving { FLOW_STEP } else { Duration::from_millis(500) };
-            let (look, new_turn, new_tune, stop) = {
+            let (look, new_turn, stop) = {
                 let Ok(w) = shared.0.lock() else { return };
-                let same = w.look == target && w.turn == turn && w.tune == tune && !w.stop;
+                let same = w.look == target && w.turn == turn && !w.stop;
                 let w = if same { shared.1.wait_timeout(w, wait).map(|r| r.0) } else { Ok(w) };
                 let Ok(w) = w else { return };
-                (w.look.clone(), w.turn, w.tune.clone(), w.stop)
+                (w.look.clone(), w.turn, w.stop)
             };
-            let retuned = new_tune != tune || (new_turn != turn && look.len() > 1);
-            (tune, turn) = (new_tune, new_turn);
+            let new_pace = new_turn != turn && look.len() > 1;
+            turn = new_turn;
             if stop {
                 self.release();
                 return;
@@ -549,7 +497,7 @@ impl Worker {
                 }
                 target.clear();
             }
-            if target != look || retuned {
+            if target != look || new_pace {
                 target = look;
                 fade = self.held.as_ref().map(|h| (h.now.clone(), Instant::now()));
             }
@@ -557,7 +505,7 @@ impl Worker {
             let result = match &fade {
                 Some((from, since)) => {
                     let t = (since.elapsed().as_secs_f32() / FADE.as_secs_f32()).min(1.0);
-                    let to = self.targets(&target, shift, &tune);
+                    let to = self.targets(&target, shift);
                     let frame = from.iter().zip(to).map(|(d, to)| d.iter().zip(to).map(|(c, to)| mix(*c, to, t)).collect()).collect();
                     let r = self.show(frame);
                     if t >= 1.0 {
@@ -566,9 +514,9 @@ impl Worker {
                     r
                 }
                 None => {
-                    let r = self.check(&target, shift, &tune);
+                    let r = self.check(&target, shift);
                     if r.is_ok() && turn > 0 && target.len() > 1 {
-                        self.show(self.targets(&target, shift, &tune))
+                        self.show(self.targets(&target, shift))
                     } else {
                         r
                     }
@@ -604,8 +552,8 @@ impl Worker {
     }
 
     /// The colors of each device.
-    fn targets(&self, look: &[Rgb], shift: f32, tune: &[Tune]) -> Vec<Vec<Rgb>> {
-        let device = |d: &Device| (0..d.colors.len()).map(|i| tuned(look_at(look, i, shift), &d.name, tune)).collect();
+    fn targets(&self, look: &[Rgb], shift: f32) -> Vec<Vec<Rgb>> {
+        let device = |d: &Device| (0..d.colors.len()).map(|i| look_at(look, i, shift)).collect();
         self.held.iter().flat_map(|h| &h.before).map(device).collect()
     }
 
@@ -620,7 +568,7 @@ impl Worker {
 
     /// Now and then: is OpenRGB there, are the devices the same, did an effect start (a profile
     /// loaded after a suspension does that)?
-    fn check(&mut self, look: &[Rgb], shift: f32, tune: &[Tune]) -> io::Result<()> {
+    fn check(&mut self, look: &[Rgb], shift: f32) -> io::Result<()> {
         let Some(h) = &mut self.held else { return Ok(()) };
         if h.checked.elapsed() < CHECK {
             return Ok(());
@@ -637,7 +585,7 @@ impl Worker {
         }
         self.remember(running);
         std::thread::sleep(Duration::from_millis(150));
-        let frame = self.targets(look, shift, tune);
+        let frame = self.targets(look, shift);
         self.show(frame)
     }
 
@@ -735,8 +683,8 @@ mod tests {
     }
 
     #[test]
-    fn the_shade_deepens_a_color_and_keeps_grey_grey() {
-        assert_eq!(led_shade((230, 37, 31), 100), (230, 9, 6));
+    fn the_shade_only_changes_the_brightness() {
+        assert_eq!(led_shade((230, 37, 31), 100), (230, 37, 31));
         assert_eq!(led_shade((200, 200, 200), 50), (100, 100, 100));
         assert_eq!(led_shade((0, 0, 0), 100), (0, 0, 0));
     }
@@ -758,24 +706,6 @@ mod tests {
     }
 
     #[test]
-    fn each_device_has_its_own_correction() {
-        let t = parse_tune(" Vengeance : 100/80/100, MSI MAG: 90/70/60,, ").unwrap();
-        assert_eq!(t.len(), 2);
-        assert_eq!(tuned((230, 131, 54), "Corsair Vengeance RGB Pro DDR4", &t), (230, 105, 54));
-        assert_eq!(tuned((230, 131, 54), "MSI MAG B660M", &t), (207, 92, 32));
-        assert_eq!(tuned((230, 131, 54), "Corsair iCUE Link System Hub", &t), (230, 131, 54));
-        let t = parse_tune("msi: 100/100/50/2").unwrap();
-        assert_eq!(tuned((230, 131, 54), "MSI MAG B660M", &t), (230, 75, 6));
-        assert_eq!(tuned((200, 200, 200), "MSI MAG B660M", &t), (200, 200, 100));
-        assert_eq!(tuned((0, 0, 0), "MSI MAG B660M", &t), (0, 0, 0));
-        assert_eq!(tuned((230, 131, 54), "G502", &parse_tune("g502: 100/100/100/0.8").unwrap()), (230, 147, 72));
-        assert!(parse_tune("").unwrap().is_empty());
-        for bad in ["ram", "ram: 1/2", "ram: 1/2/3/0.3", "ram: 1/2/3/9", "ram: 1/2/3/2/2", "ram: 1/2/101", "ram: a/b/c", ": 1/2/3"] {
-            assert!(parse_tune(bad).is_err(), "{bad}");
-        }
-    }
-
-    #[test]
     fn several_colors_flow_along_the_leds() {
         let (a, b) = ((200, 0, 0), (0, 0, 200));
         let still = |look: &[Rgb], i| look_at(look, i, 0.0);
@@ -787,32 +717,20 @@ mod tests {
         assert_eq!(look_at(&[a], 3, 0.4), a);
         let (addr, state) = fake_server(true, "Direct");
         let link = LedLink::start(addr, None).unwrap();
-        link.set(&[a, b], 0, &[]);
+        link.set(&[a, b], 0);
         let want: Vec<Rgb> = (0..3).map(|i| still(&[a, b], i)).collect();
         wait(&state, "both colors", |f| f.leds == want);
         std::thread::sleep(Duration::from_millis(300));
         assert_eq!(state.lock().unwrap().leds, want, "they stand still");
         // going round in a second, the first LED gets to be both
-        link.set(&[a, b], 1, &[]);
+        link.set(&[a, b], 1);
         wait(&state, "mostly blue", |f| f.leds[0].2 > 180);
         wait(&state, "mostly red", |f| f.leds[0].0 > 180);
         wait(&state, "mostly blue again", |f| f.leds[0].2 > 180);
-        link.set(&[(255, 0, 0)], 0, &[]); // too hot
+        link.set(&[(255, 0, 0)], 0); // too hot
         wait(&state, "one color", |f| f.leds == [(255, 0, 0); 3]);
-        link.set(&[], 0, &[]);
+        link.set(&[], 0);
         wait(&state, "the effect again", |f| f.effect_on);
-    }
-
-    #[test]
-    fn a_new_correction_is_shown_at_once() {
-        let (addr, state) = fake_server(true, "Direct");
-        let link = LedLink::start(addr, None).unwrap();
-        link.set(&[(200, 100, 0)], 0, &[]);
-        wait(&state, "the color", |f| f.leds == [(200, 100, 0); 3]);
-        link.set(&[(200, 100, 0)], 0, &parse_tune("fan: 100/50/100").unwrap());
-        wait(&state, "the corrected color", |f| f.leds == [(200, 50, 0); 3]);
-        drop(link);
-        assert!(state.lock().unwrap().effect_on);
     }
 
     #[derive(Default)]
@@ -920,16 +838,16 @@ mod tests {
         let (addr, state) = fake_server(true, "Direct");
         let dir = folder("effect");
         let link = LedLink::start(addr, Some(&dir)).unwrap();
-        link.set(&[(200, 0, 0)], 0, &[]);
+        link.set(&[(200, 0, 0)], 0);
         wait(&state, "the color", |f| f.leds == [(200, 0, 0); 3]);
         assert_eq!(std::fs::read_to_string(dir.join(PAUSED_FILE)).unwrap(), "Gradient Wave");
-        link.set(&[(0, 0, 200)], 0, &[]);
+        link.set(&[(0, 0, 200)], 0);
         wait(&state, "the next cover", |f| f.leds == [(0, 0, 200); 3]);
-        link.set(&[], 0, &[]);
+        link.set(&[], 0);
         wait(&state, "the effect again", |f| f.effect_on);
         assert_eq!(state.lock().unwrap().log, ["stop", "start"]);
         // closing the program gives the LEDs back, too
-        link.set(&[(0, 200, 0)], 0, &[]);
+        link.set(&[(0, 200, 0)], 0);
         wait(&state, "the color again", |f| f.leds == [(0, 200, 0); 3]);
         drop(link);
         assert!(state.lock().unwrap().effect_on);
@@ -941,9 +859,9 @@ mod tests {
     fn without_effects_the_mode_and_the_colors_come_back() {
         let (addr, state) = fake_server(false, "Rainbow");
         let link = LedLink::start(addr, None).unwrap();
-        link.set(&[(200, 0, 0)], 0, &[]);
+        link.set(&[(200, 0, 0)], 0);
         wait(&state, "the color", |f| f.leds == [(200, 0, 0); 3]);
-        link.set(&[], 0, &[]);
+        link.set(&[], 0);
         wait(&state, "the old colors", |f| f.leds == [(10, 20, 30); 3]);
         assert_eq!(state.lock().unwrap().log, ["custom", "mode 1"]);
     }
@@ -967,8 +885,8 @@ mod tests {
         // a port nobody listens on
         let addr = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
         let link = LedLink::start(addr, None).unwrap();
-        link.set(&[(1, 2, 3)], 0, &[]);
+        link.set(&[(1, 2, 3)], 0);
         std::thread::sleep(Duration::from_millis(100));
-        link.set(&[], 0, &[]);
+        link.set(&[], 0);
     }
 }

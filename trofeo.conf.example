@@ -516,7 +516,6 @@ language = en
 # music_apps = spotify, vlc    # only these programs open the music screen (part of the name; empty = any)
 # leds_music = false           # true = the LEDs of the PC in the color of the cover (OpenRGB with its SDK server on)
 # leds_brightness = 100        # 5-100: how bright those LEDs are
-# leds_tune = vengeance: 100/80/100, g502: 100/85/90   # red/green/blue in % of a device, to match the others
 # Background behind the card:
 #   gradient = the cover's dominant color fading to near-black (default, Spotify-like)
 #   blur     = the cover itself, blurred      color = one flat color from the cover
