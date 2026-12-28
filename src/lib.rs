@@ -1316,12 +1316,9 @@ impl Framebuffer {
     /// A copy rotated 180° (used when `Handshake::rotate_180 == true`).
     pub fn rotated_180(&self) -> Framebuffer {
         let mut out = Framebuffer::new(Resolution::new(self.width, self.height));
-        for y in 0..self.height {
-            for x in 0..self.width {
-                let src = (((self.height - 1 - y) * self.width + (self.width - 1 - x)) * 3) as usize;
-                let dst = ((y * self.width + x) * 3) as usize;
-                out.pixels[dst..dst + 3].copy_from_slice(&self.pixels[src..src + 3]);
-            }
+        // Upside down and mirrored = the same pixels in reverse order.
+        for (d, s) in out.pixels.chunks_exact_mut(3).zip(self.pixels.chunks_exact(3).rev()) {
+            (d[0], d[1], d[2]) = (s[0], s[1], s[2]);
         }
         out
     }
@@ -1402,12 +1399,17 @@ impl Framebuffer {
         }
         let w = src.width.min(self.width - x) as usize;
         let h = src.height.min(self.height - y) as usize;
+        // A row with nothing drawn on it (often all of them, under a full-screen layout).
+        let empty = [key.0, key.1, key.2].repeat(w);
         for row in 0..h {
             let s0 = row * src.width as usize * 3;
             let d0 = ((y as usize + row) * self.width as usize + x as usize) * 3;
             let srow = &src.pixels[s0..s0 + w * 3];
             let drow = &mut self.pixels[d0..d0 + w * 3];
             let erow = (!src.edge.is_empty()).then(|| &src.edge[row * src.width as usize..row * src.width as usize + w]);
+            if srow == &empty[..] && erow.map_or(true, |e| e.iter().all(|&a| a == 0)) {
+                continue;
+            }
             for (n, (sp, dp)) in srow.chunks_exact(3).zip(drow.chunks_exact_mut(3)).enumerate() {
                 if let Some(a) = erow.map(|e| e[n]).filter(|&a| a != 0) {
                     blend_over(dp, sp, a);

@@ -3078,9 +3078,6 @@ fn main() -> anyhow::Result<()> {
             sys.refresh_memory();
             last_sysinfo_refresh = Instant::now();
 
-            if let Some(gpu) = gpu_monitor.as_mut() {
-                latest_gpu_percent = gpu.sample().ok();
-            }
             let (down, up, read, write) = netdisk_monitor.sample();
             latest_net_kb = (down, up);
             latest_disk_mb = (read, write);
@@ -3140,7 +3137,9 @@ fn main() -> anyhow::Result<()> {
             // The GPU usage: a Radeon's own figure (the Windows counter only sees the 3D engine
             // and can be far lower), unless the Windows counter is asked for. With an NVIDIA
             // card the AMD figure (an iGPU's) was cleared above.
-            latest_gpu_percent = gpu::pick_usage(config.gpu_usage_source, latest_gpu_percent, latest_gpu_data.activity_pct);
+            // The Windows counter goes through every program using the card: asked only when it is needed.
+            latest_gpu_percent = gpu::pick_usage(config.gpu_usage_source, None, latest_gpu_data.activity_pct)
+                .or_else(|| gpu_monitor.as_mut().and_then(|gpu| gpu.sample().ok()));
             lhm::set_current(lhm_now);
             deepcool::set_gpu(deepcool::GpuSample {
                 temp_c: latest_gpu_data.temp_edge_c,

@@ -236,7 +236,8 @@ mod windows_loopback {
         // the EQ bar just stays low.
         let mode = StreamMode::PollingShared {
             autoconvert: true,
-            buffer_duration_hns: min_time,
+            // room for several polls (in 100 ns units: 100 ms)
+            buffer_duration_hns: min_time.max(1_000_000),
         };
 
         // The direction requested from the client is Capture, even though the
@@ -251,12 +252,10 @@ mod windows_loopback {
         let mut byte_queue: std::collections::VecDeque<u8> = std::collections::VecDeque::new();
         audio_client.start_stream()?;
 
-        // Check the buffer roughly 2x more often than the device period
-        // (min_time is in WASAPI's 100ns/"hns" units -> divide by 10 to get
-        // microseconds), so nothing is missed/dropped without needing an
-        // event handle at all.
-        let period_micros = (min_time as u64 / 10).max(1);
-        let poll_interval = Duration::from_micros((period_micros / 2).max(2_000));
+        // Every pass takes all the packets that are waiting, and the buffer
+        // holds many of them: a pass every few milliseconds loses nothing
+        // (and is still several times per picture of the screen).
+        let poll_interval = Duration::from_millis(8);
 
         // Reused every iteration (`clear()`, not reallocated) to hold all the
         // mono samples from one polling pass BEFORE pushing them into the
@@ -302,7 +301,17 @@ mod windows_loopback {
             // `GIVE_UP_AFTER` above): a permanently invalidated client would
             // otherwise retry forever and the EQ bars would stay silent
             // until the whole program was restarted.
-            if let Err(e) = capture_client.read_from_device_to_deque(&mut byte_queue) {
+            let read = loop {
+                match capture_client.read_from_device_to_deque(&mut byte_queue) {
+                    Err(e) => break Err(e),
+                    // one packet per read: go on while another one is ready
+                    Ok(_) => match capture_client.get_next_packet_size() {
+                        Ok(Some(n)) if n > 0 => {}
+                        _ => break Ok(()),
+                    },
+                }
+            };
+            if let Err(e) = read {
                 let since = *failing_since.get_or_insert_with(Instant::now);
                 if since.elapsed() >= GIVE_UP_AFTER {
                     anyhow::bail!("no successful read in over {GIVE_UP_AFTER:?} (last error: {e})");
@@ -334,8 +343,8 @@ mod windows_loopback {
             while byte_queue.len() >= blockalign {
                 let mut frame_bytes = [0u8; 32]; // enough for a few float32 channels
                 let frame_len = blockalign.min(frame_bytes.len());
-                for b in frame_bytes.iter_mut().take(frame_len) {
-                    *b = byte_queue.pop_front().unwrap();
+                for (b, v) in frame_bytes.iter_mut().zip(byte_queue.drain(..frame_len)) {
+                    *b = v;
                 }
                 let bytes_per_sample = 4usize;
                 let mut sum = 0f32;

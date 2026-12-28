@@ -266,8 +266,21 @@ mod imp {
                     let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
                 }
                 let mut cache = CoverCache::default();
+                // The same manager for a minute: every new one makes Windows announce all the
+                // players to it again, which costs far more than the question itself. Not for
+                // ever, in case the media service is restarted.
+                let mut manager = None;
+                let mut since = Instant::now();
                 loop {
-                    let info = query_track(&mut cache).ok().flatten();
+                    if manager.is_none() || since.elapsed() >= Duration::from_secs(60) {
+                        manager = request_manager().ok();
+                        since = Instant::now();
+                    }
+                    let result = manager.as_ref().map(|m| query_track(m, &mut cache));
+                    if matches!(result, Some(Err(_))) {
+                        manager = None; // a new one at the next poll, as if it were the first
+                    }
+                    let info = result.and_then(|r| r.ok()).flatten();
                     if let Ok(mut guard) = shared_clone.lock() {
                         *guard = info.as_ref().map(|t| now_playing_string(&t.title, &t.artist));
                     }
@@ -281,9 +294,12 @@ mod imp {
         Ok((shared, track))
     }
 
-    fn query_track(cache: &mut CoverCache) -> anyhow::Result<Option<TrackInfo>> {
-        let manager = GlobalSystemMediaTransportControlsSessionManager::RequestAsync()?.get()?;
-        let Some(session) = playing_music_app(&manager).or_else(|| manager.GetCurrentSession().ok()) else {
+    fn request_manager() -> anyhow::Result<GlobalSystemMediaTransportControlsSessionManager> {
+        Ok(GlobalSystemMediaTransportControlsSessionManager::RequestAsync()?.get()?)
+    }
+
+    fn query_track(manager: &GlobalSystemMediaTransportControlsSessionManager, cache: &mut CoverCache) -> anyhow::Result<Option<TrackInfo>> {
+        let Some(session) = playing_music_app(manager).or_else(|| manager.GetCurrentSession().ok()) else {
             return Ok(None);
         };
         let app = session.SourceAppUserModelId().map(|a| a.to_string()).unwrap_or_default();

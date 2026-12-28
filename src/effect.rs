@@ -1092,10 +1092,41 @@ impl Effect {
         let glow_k = if light_theme { 30.0 } else { 90.0 };
         let air_i = [air[0] as i32, air[1] as i32, air[2] as i32];
         let ray_k = 100 + (react * 130.0) as u32;
+        // Rows above every wave are all air, rows well under them have no surface to draw: only
+        // the band in between needs the full care.
+        let (high, low) = surf.iter().fold((f32::MAX, f32::MIN), |(a, b), &s| (a.min(s), b.max(s)));
+        let deep: Vec<[i32; 4]> = (0..WATER_N).map(|i| [wl[i][0] as i32, wl[i][1] as i32, wl[i][2] as i32, fade[i] as i32]).collect();
+        let mut depth = vec![0i32; w];
+        let mut lit = vec![0i32; w];
         for y in 0..h {
             let yf = y as f32 + 0.5;
             let (o_ray, o_c1, o_c2) = (y * 3 / 10, y * 45 / 100, (h - y) * 7 / 10);
             let row = &mut px[y * w * 3..(y + 1) * w * 3];
+            if yf - high < -1.7 {
+                for p in row.chunks_exact_mut(3) {
+                    p.copy_from_slice(&air);
+                }
+                continue;
+            }
+            if yf - low >= 10.0 {
+                // the same sums as below, one step at a time so that they run several pixels at once
+                for (d, s) in depth.iter_mut().zip(&surf) {
+                    *d = ((yf - s) * inv) as i32;
+                }
+                let rows = c1[o_c1..o_c1 + w].iter().zip(&c2[o_c2..o_c2 + w]).zip(&rays[o_ray..o_ray + w]);
+                for (l, ((&a, &b), &r)) in lit.iter_mut().zip(rows) {
+                    let caustic = (a as u32 * b as u32) >> 8;
+                    *l = ((caustic * 140 + r as u32 * ray_k) >> 8) as i32;
+                }
+                for ((p, &d), &l) in row.chunks_exact_mut(3).zip(&depth).zip(&lit) {
+                    let b = &deep[(d as usize).min(WATER_N - 1)];
+                    let l = (l * b[3] >> 8).min(255);
+                    p[0] = (b[0] + ((light[0] - b[0]) * l >> 8)) as u8;
+                    p[1] = (b[1] + ((light[1] - b[1]) * l >> 8)) as u8;
+                    p[2] = (b[2] + ((light[2] - b[2]) * l >> 8)) as u8;
+                }
+                continue;
+            }
             for (x, p) in row.chunks_exact_mut(3).enumerate() {
                 let dy = yf - surf[x];
                 if dy < -1.7 {
